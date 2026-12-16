@@ -1,4 +1,4 @@
-// DEPLOY-MARKER: v5-20261216-fls-mixed-dml-tranche
+// DEPLOY-MARKER: v6-20261216-percorso-matrice-rischio
 /**
  * Class Name      : EX_CdpGestioneFicheTriggerHandler_Test
  * Description     : Test EX_CdpGestioneFicheTriggerHandler.
@@ -19,6 +19,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     private static final String FASE_CHIUSA_PERSA = 'Chiusa Persa';
     private static final String ADMIN_ALIAS = 'AdminT';
     private static final String NO_FINANCE_ALIAS = 'NoFinT';
+    // VR Definitiva: Tipologia percorso matrice di rischio (valore Standard → no Non Standard)
+    private static final String PERCORSO_MATRICE_STANDARD = 'Standard';
 
     @TestSetup
     static void makeData() {
@@ -464,12 +466,14 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Validit__c = Date.today().addDays(20),
             IRS__c = '1.10',
             Tipologia_di_Operazione__c = 'Term Loan',
-            Note__c = 'Nota test finance'
+            Note__c = 'Nota test finance',
+            Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_STANDARD
         );
     }
 
     /**
      * La VR blocca la create di Fiche Definitiva: si inserisce Preliminare e si aggiorna.
+     * Serve anche Tipologia_percorso_matrice_di_rischio__c (es. Standard).
      */
     private static Gestione_Fiche_Export__c insertThenMakeDefinitiva(
         Id operazioneId,
@@ -483,13 +487,20 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             TIPOLOGIA_PRELIMINARE
         );
         insert fiche;
-        // Update "pulito": solo Tipologia (evita FLS stripInaccessible su altri campi)
         update new Gestione_Fiche_Export__c(
             Id = fiche.Id,
-            Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA
+            Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA,
+            Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_STANDARD
         );
         fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
         return fiche;
+    }
+
+    /** Update pulito verso Definitiva + campi ribaltamento (evita FLS su sObject "sporco"). */
+    private static void updateToDefinitiva(Gestione_Fiche_Export__c values) {
+        values.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
+        values.Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_STANDARD;
+        update values;
     }
 
     /**
@@ -618,19 +629,19 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         );
         insert fiche;
 
-        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-        fiche.Parametro_di_riferimento__c = 1;
-        fiche.IRS__c = '1.75';
-        fiche.Mid_swap__c = 2.80;
-        fiche.Spread_su_Euribor_Mid_Swap_ab__c = 1.25;
-        fiche.RAROC_con_rimborso_anticipato__c = 4.00;
-        fiche.RAROC_senza_rimborso_anticipato__c = 3.50;
-        fiche.Tipologia_di_Operazione__c = 'Term Loan A';
-        fiche.Durata_complessiva_anni__c = '7';
-        fiche.Note__c = 'Ribaltamento linea';
-
         Test.startTest();
-        update fiche;
+        updateToDefinitiva(new Gestione_Fiche_Export__c(
+            Id = fiche.Id,
+            Parametro_di_riferimento__c = 1,
+            IRS__c = '1.75',
+            Mid_swap__c = 2.80,
+            Spread_su_Euribor_Mid_Swap_ab__c = 1.25,
+            RAROC_con_rimborso_anticipato__c = 4.00,
+            RAROC_senza_rimborso_anticipato__c = 3.50,
+            Tipologia_di_Operazione__c = 'Term Loan A',
+            Durata_complessiva_anni__c = '7',
+            Note__c = 'Ribaltamento linea'
+        ));
         Test.stopTest();
 
         Linea_Export__c lineaAfter = [
@@ -676,11 +687,11 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         );
         insert fiche;
 
-        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-        fiche.Spread_su_Euribor_Mid_Swap_ab__c = null;
-
         Test.startTest();
-        update fiche;
+        updateToDefinitiva(new Gestione_Fiche_Export__c(
+            Id = fiche.Id,
+            Spread_su_Euribor_Mid_Swap_ab__c = null
+        ));
         Test.stopTest();
 
         Linea_Export__c lineaAfter = [
@@ -712,19 +723,19 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         );
         insert fiche;
 
-        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-        fiche.Parametro_di_riferimento__c = 1;
-        fiche.IRS__c = '0.90';
-        fiche.Mid_swap__c = 1.10;
-        fiche.Spread_su_Euribor_Mid_Swap_ab__c = 0.75;
-        fiche.RAROC_con_rimborso_anticipato__c = 2.00;
-        fiche.RAROC_senza_rimborso_anticipato__c = 1.80;
-        fiche.Tipologia_di_Operazione__c = 'Revolving';
-        fiche.Durata_complessiva_anni__c = '3';
-        fiche.Note__c = 'Ribaltamento tranche';
-
         Test.startTest();
-        update fiche;
+        updateToDefinitiva(new Gestione_Fiche_Export__c(
+            Id = fiche.Id,
+            Parametro_di_riferimento__c = 1,
+            IRS__c = '0.90',
+            Mid_swap__c = 1.10,
+            Spread_su_Euribor_Mid_Swap_ab__c = 0.75,
+            RAROC_con_rimborso_anticipato__c = 2.00,
+            RAROC_senza_rimborso_anticipato__c = 1.80,
+            Tipologia_di_Operazione__c = 'Revolving',
+            Durata_complessiva_anni__c = '3',
+            Note__c = 'Ribaltamento tranche'
+        ));
         Test.stopTest();
 
         Tranche_Export__c trancheAfter = [
@@ -764,11 +775,11 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         );
         insert fiche;
 
-        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-        fiche.Spread_su_Euribor_Mid_Swap_ab__c = null;
-
         Test.startTest();
-        update fiche;
+        updateToDefinitiva(new Gestione_Fiche_Export__c(
+            Id = fiche.Id,
+            Spread_su_Euribor_Mid_Swap_ab__c = null
+        ));
         Test.stopTest();
 
         Tranche_Export__c trancheAfter = [

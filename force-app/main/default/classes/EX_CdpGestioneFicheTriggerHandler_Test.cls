@@ -1,11 +1,10 @@
+// DEPLOY-MARKER: v3-20261216-linea-outside-runas
 /**
- * ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
  * Class Name      : EX_CdpGestioneFicheTriggerHandler_Test
- * Description     : Test class for EX_CdpGestioneFicheTriggerHandler.
- *                   Setup allineato a EXP_SetVariazioneGalileoTest.
- *                   Pool/Linea/Tranche creati nei test method (non in @TestSetup)
- *                   per evitare DmlException FLS su Tranche_Export__c.
- * ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
+ * Description     : Test EX_CdpGestioneFicheTriggerHandler.
+ *                   - @TestSetup: NO insert Linea/Tranche (evita FLS)
+ *                   - createLineaContext: fuori da System.runAs (utente corrente full access)
+ *                   - nessun update manuale su Tranche_Export__c
  */
 @IsTest
 private class EX_CdpGestioneFicheTriggerHandler_Test {
@@ -496,8 +495,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterInsert_preliminare_updatesNumeroFicheAndScheda() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -530,8 +529,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterInsert_definitiva_setsOperazioneFlag() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -557,8 +556,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterInsert_denyWhenOperazioneErogata() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             ctx.operazione.Fase__c = FASE_EROGATA;
             ctx.operazione.BypassControlli__c = false;
@@ -592,8 +591,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterUpdate_toDefinitiva_ribaltamentoSuLinea() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -653,8 +652,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterUpdate_toDefinitiva_spreadNull_impostaRemunerazioneNull() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -687,9 +686,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterUpdate_toDefinitiva_ribaltamentoSuTranche() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(2); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            // 2 tranche create dal trigger Linea (niente insert Tranche manuale → niente FLS)
-            LineaContext ctx = createLineaContext(2);
             System.assert(
                 ctx.tranches.size() >= 2,
                 'Servono almeno 2 tranche per il ribaltamento su Tranche'
@@ -748,8 +746,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterUpdate_toDefinitiva_trancheSpreadNull() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(2); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(2);
             Tranche_Export__c tranche1 = ctx.tranches[0];
 
             Gestione_Fiche_Export__c fiche = buildFiche(
@@ -784,8 +782,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_beforeUpdate_denyWhenOperazioneErogata() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -818,8 +816,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_beforeUpdate_allowWhenBypassControlli() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -854,9 +852,9 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_beforeDelete_definitiva_deniedWithoutFinance() {
         User u = getAdminUser();
         removeUserFromFinanceGroup(u.Id);
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
 
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -883,8 +881,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_beforeDelete_preliminare_ok() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -911,9 +909,9 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_beforeDelete_definitiva_okWithFinanceMembership() {
         User u = getAdminUser();
         ensureUserInFinanceGroup(u.Id);
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
 
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -939,8 +937,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_beforeDelete_denyWhenOperazioneChiusaPersa() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -975,8 +973,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_afterInsert_bulk_updatesNumeroFiche() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-            LineaContext ctx = createLineaContext(1);
 
             List<Gestione_Fiche_Export__c> fiches = new List<Gestione_Fiche_Export__c>();
             for (Integer i = 0; i < 3; i++) {

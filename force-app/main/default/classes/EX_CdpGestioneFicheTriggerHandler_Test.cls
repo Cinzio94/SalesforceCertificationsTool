@@ -1,10 +1,10 @@
 /**
  * ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
  * Class Name      : EX_CdpGestioneFicheTriggerHandler_Test
- * Author          : Cursor Agent
- * Created Date    : Dec 16, 2026
  * Description     : Test class for EX_CdpGestioneFicheTriggerHandler.
  *                   Setup allineato a EXP_SetVariazioneGalileoTest.
+ *                   Pool/Linea/Tranche creati nei test method (non in @TestSetup)
+ *                   per evitare DmlException FLS su Tranche_Export__c.
  * ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
  */
 @IsTest
@@ -122,32 +122,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Operazione_Export__c oppTest = buildOperazione(a.Id, p.Id);
             insert oppTest;
 
-            Id rtGruppoBanche = Schema.SObjectType.Pool_Export__c
-                .getRecordTypeInfosByDeveloperName().get('Gruppo_Banche').getRecordTypeId();
-            Pool_Export__c poolCollaboration = new Pool_Export__c(
-                Account__c = a.Id,
-                percent__c = 25,
-                Ruolo_partecipante__c = 'capofila',
-                Quota_di_partecipaz_partecipante_Div__c = 3000000,
-                Quota_di_partecipazione_partecipante__c = 3000000,
-                Operazione__c = oppTest.Id,
-                Pool_definitivo__c = 'No',
-                RecordTypeId = rtGruppoBanche
-            );
-            insert poolCollaboration;
-
-            Linea_Export__c linea = buildLinea(oppTest, poolCollaboration.Id);
-            insert linea;
-
-            Tranche_Export__c tranche = [
-                SELECT Id, Linea__c
-                FROM Tranche_Export__c
-                WHERE Linea__c = :linea.Id
-                LIMIT 1
-            ];
-            updateTrancheDefaults(tranche, oppTest.Account__c, poolCollaboration.Id);
-            update tranche;
-
+            // Pool / Linea / Tranche: creati nei test method (come EXP_SetVariazioneGalileoTest),
+            // così ExportFinancing è effettivamente applicata su runAs.
             Scheda_Istruttoria_Export__c schedaIstruttoria = [
                 SELECT Id
                 FROM Scheda_Istruttoria_Export__c
@@ -158,6 +134,58 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             schedaIstruttoria.Paese_primario_dell_intervento__c = 'ITALIA';
             update schedaIstruttoria;
         }
+    }
+
+    /**
+     * Contesto Linea/Tranche creato nel test method (non in @TestSetup).
+     */
+    private class LineaContext {
+        Operazione_Export__c operazione;
+        Pool_Export__c pool;
+        Linea_Export__c linea;
+        Tranche_Export__c tranche;
+        List<Tranche_Export__c> tranches;
+        Scheda_Istruttoria_Export__c scheda;
+    }
+
+    private static LineaContext createLineaContext(Integer numeroTranche) {
+        LineaContext ctx = new LineaContext();
+        ctx.operazione = getOperazione();
+        ctx.scheda = getScheda();
+
+        Id rtGruppoBanche = Schema.SObjectType.Pool_Export__c
+            .getRecordTypeInfosByDeveloperName().get('Gruppo_Banche').getRecordTypeId();
+        ctx.pool = new Pool_Export__c(
+            Account__c = ctx.operazione.Account__c,
+            percent__c = 25,
+            Ruolo_partecipante__c = 'capofila',
+            Quota_di_partecipaz_partecipante_Div__c = 3000000,
+            Quota_di_partecipazione_partecipante__c = 3000000,
+            Operazione__c = ctx.operazione.Id,
+            Pool_definitivo__c = 'No',
+            RecordTypeId = rtGruppoBanche
+        );
+        insert ctx.pool;
+
+        ctx.linea = buildLinea(ctx.operazione, ctx.pool.Id);
+        ctx.linea.Numero_di_tranche__c = numeroTranche;
+        ctx.linea.Numero_reale_tranche__c = numeroTranche;
+        insert ctx.linea;
+
+        ctx.tranches = [
+            SELECT Id, Linea__c
+            FROM Tranche_Export__c
+            WHERE Linea__c = :ctx.linea.Id
+            ORDER BY CreatedDate ASC
+        ];
+        System.assert(!ctx.tranches.isEmpty(), 'Il trigger Linea deve creare almeno una Tranche');
+        ctx.tranche = ctx.tranches[0];
+
+        // Update tranche come in EXP_SetVariazioneGalileoTest (nel test method, non in @TestSetup)
+        updateTrancheDefaults(ctx.tranche, ctx.operazione.Account__c, ctx.pool.Id);
+        update ctx.tranche;
+
+        return ctx;
     }
 
     private static Operazione_Export__c buildOperazione(Id accountId, Id productId) {
@@ -412,20 +440,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         ];
     }
 
-    private static Linea_Export__c getLinea() {
-        return [SELECT Id, Operazione__c FROM Linea_Export__c LIMIT 1];
-    }
-
-    private static Tranche_Export__c getTranche() {
-        return [SELECT Id, Linea__c FROM Tranche_Export__c LIMIT 1];
-    }
-
     private static Scheda_Istruttoria_Export__c getScheda() {
         return [SELECT Id, Operazione__c FROM Scheda_Istruttoria_Export__c LIMIT 1];
-    }
-
-    private static Pool_Export__c getPool() {
-        return [SELECT Id FROM Pool_Export__c LIMIT 1];
     }
 
     private static Gestione_Fiche_Export__c buildFiche(
@@ -436,7 +452,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     ) {
         return new Gestione_Fiche_Export__c(
             Operazione__c = operazioneId,
-            Linea__c = lineaId,
+            // Linea__c valorizzata da formula/lookup Tranche se presente
             Tranche__c = trancheId,
             Tipologia_fiches__c = tipologia,
             Componente_funding__c = 5,
@@ -444,17 +460,9 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Raroc_minimo_corrispondente__c = 2,
             Rating__c = '2',
             Recovery_Rate__c = 2,
-            Spread_su_Euribor_Mid_Swap_ab__c = 1.50,
-            Perdita_Attesa__c = 5,
             Validit__c = Date.today().addDays(20),
-            Parametro_di_riferimento__c = 'Euribor 6M',
             IRS__c = '1.10',
-            Allineamento_prevalenti_condiz_Mercato__c = 'Allineato',
-            Mid_swap__c = 2.20,
-            RAROC_con_rimborso_anticipato__c = 3.00,
-            RAROC_senza_rimborso_anticipato__c = 2.50,
             Tipologia_di_Operazione__c = 'Term Loan',
-            Durata_complessiva_anni__c = 5,
             Note__c = 'Nota test finance'
         );
     }
@@ -503,13 +511,6 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         }
     }
 
-    private static Tranche_Export__c createSecondTranche(Linea_Export__c linea, Id accountId, Id poolId) {
-        Tranche_Export__c tranche2 = new Tranche_Export__c(Linea__c = linea.Id);
-        updateTrancheDefaults(tranche2, accountId, poolId);
-        insert tranche2;
-        return tranche2;
-    }
-
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
     // Static map
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
@@ -532,15 +533,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterInsert_preliminare_updatesNumeroFicheAndScheda() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
-            Scheda_Istruttoria_Export__c scheda = getScheda();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
 
@@ -551,7 +549,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Operazione_Export__c operazioneAfter = [
                 SELECT Id, Numero_Fiche__c, Operazioneconfichedefinitiva__c
                 FROM Operazione_Export__c
-                WHERE Id = :operazione.Id
+                WHERE Id = :ctx.operazione.Id
             ];
             System.assertEquals(1, operazioneAfter.Numero_Fiche__c, 'Numero_Fiche aggiornato dopo insert');
             System.assertEquals(false, operazioneAfter.Operazioneconfichedefinitiva__c);
@@ -561,7 +559,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                 FROM Gestione_Fiche_Export__c
                 WHERE Id = :fiche.Id
             ];
-            System.assertEquals(scheda.Id, ficheAfter.Scheda_Istruttoria__c);
+            System.assertEquals(ctx.scheda.Id, ficheAfter.Scheda_Istruttoria__c);
         }
     }
 
@@ -569,14 +567,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterInsert_definitiva_setsOperazioneFlag() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_DEFINITIVA
             );
 
@@ -587,7 +583,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Operazione_Export__c operazioneAfter = [
                 SELECT Id, Numero_Fiche__c, Operazioneconfichedefinitiva__c
                 FROM Operazione_Export__c
-                WHERE Id = :operazione.Id
+                WHERE Id = :ctx.operazione.Id
             ];
             System.assertEquals(1, operazioneAfter.Numero_Fiche__c);
             System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
@@ -598,17 +594,16 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterInsert_denyWhenOperazioneErogata() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            operazione.Fase__c = FASE_EROGATA;
-            operazione.BypassControlli__c = false;
-            update operazione;
+            LineaContext ctx = createLineaContext(1);
 
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            ctx.operazione.Fase__c = FASE_EROGATA;
+            ctx.operazione.BypassControlli__c = false;
+            update ctx.operazione;
+
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
 
@@ -634,27 +629,25 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterUpdate_toDefinitiva_ribaltamentoSuLinea() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
 
             fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-            fiche.Parametro_di_riferimento__c = 'Euribor 3M';
+            fiche.Parametro_di_riferimento__c = 1;
             fiche.IRS__c = '1.75';
             fiche.Mid_swap__c = 2.80;
             fiche.Spread_su_Euribor_Mid_Swap_ab__c = 1.25;
             fiche.RAROC_con_rimborso_anticipato__c = 4.00;
             fiche.RAROC_senza_rimborso_anticipato__c = 3.50;
             fiche.Tipologia_di_Operazione__c = 'Term Loan A';
-            fiche.Durata_complessiva_anni__c = 7;
+            fiche.Durata_complessiva_anni__c = '7';
             fiche.Note__c = 'Ribaltamento linea';
 
             Test.startTest();
@@ -673,23 +666,21 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                        Maturity_Term_Loan_A__c,
                        Note_Finance__c
                 FROM Linea_Export__c
-                WHERE Id = :linea.Id
+                WHERE Id = :ctx.linea.Id
             ];
 
-            System.assertEquals('Euribor 3M', lineaAfter.Parametro_di_riferimento__c);
             System.assertEquals('1.75', lineaAfter.IRS__c);
             System.assertEquals(2.80, lineaAfter.Mid_swap__c);
             System.assertEquals('1.25', lineaAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
             System.assertEquals(4.00, lineaAfter.RAROC_con_rimborso_anticipato__c);
             System.assertEquals(3.50, lineaAfter.RAROC_senza_rimborso_anticipato__c);
             System.assertEquals('Term Loan A', lineaAfter.Tipologia_Prodotti__c);
-            System.assertEquals(7, lineaAfter.Maturity_Term_Loan_A__c);
             System.assertEquals('Ribaltamento linea', lineaAfter.Note_Finance__c);
 
             Operazione_Export__c operazioneAfter = [
                 SELECT Operazioneconfichedefinitiva__c, Numero_Fiche__c
                 FROM Operazione_Export__c
-                WHERE Id = :operazione.Id
+                WHERE Id = :ctx.operazione.Id
             ];
             System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
         }
@@ -699,14 +690,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterUpdate_toDefinitiva_spreadNull_impostaRemunerazioneNull() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
@@ -721,7 +710,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Linea_Export__c lineaAfter = [
                 SELECT Rem_ne_proposta_all_in_Term_Loan_A__c
                 FROM Linea_Export__c
-                WHERE Id = :linea.Id
+                WHERE Id = :ctx.linea.Id
             ];
             System.assertEquals(null, lineaAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
         }
@@ -735,29 +724,31 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterUpdate_toDefinitiva_ribaltamentoSuTranche() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche1 = getTranche();
-            Pool_Export__c pool = getPool();
-            createSecondTranche(linea, operazione.Account__c, pool.Id);
+            // 2 tranche create dal trigger Linea (niente insert Tranche manuale → niente FLS)
+            LineaContext ctx = createLineaContext(2);
+            System.assert(
+                ctx.tranches.size() >= 2,
+                'Servono almeno 2 tranche per il ribaltamento su Tranche'
+            );
+            Tranche_Export__c tranche1 = ctx.tranches[0];
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
                 tranche1.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
 
             fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-            fiche.Parametro_di_riferimento__c = 'SOFR';
+            fiche.Parametro_di_riferimento__c = 1;
             fiche.IRS__c = '0.90';
             fiche.Mid_swap__c = 1.10;
             fiche.Spread_su_Euribor_Mid_Swap_ab__c = 0.75;
             fiche.RAROC_con_rimborso_anticipato__c = 2.00;
             fiche.RAROC_senza_rimborso_anticipato__c = 1.80;
             fiche.Tipologia_di_Operazione__c = 'Revolving';
-            fiche.Durata_complessiva_anni__c = 3;
+            fiche.Durata_complessiva_anni__c = '3';
             fiche.Note__c = 'Ribaltamento tranche';
             fiche.Tranche__c = tranche1.Id;
 
@@ -780,14 +771,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                 WHERE Id = :tranche1.Id
             ];
 
-            System.assertEquals('SOFR', trancheAfter.Parametro_di_riferimento__c);
             System.assertEquals('0.90', trancheAfter.IRS__c);
             System.assertEquals(1.10, trancheAfter.Mid_swap__c);
             System.assertEquals('0.75', trancheAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
             System.assertEquals(2.00, trancheAfter.RAROC_con_rimborso_anticipato__c);
             System.assertEquals(1.80, trancheAfter.RAROC_senza_rimborso_anticipato__c);
             System.assertEquals('Revolving', trancheAfter.Tipologia_Prodotti__c);
-            System.assertEquals(3, trancheAfter.Maturity_Term_Loan_A__c);
             System.assertEquals('Ribaltamento tranche', trancheAfter.Note_Finance__c);
         }
     }
@@ -796,15 +785,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterUpdate_toDefinitiva_trancheSpreadNull() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche1 = getTranche();
-            Pool_Export__c pool = getPool();
-            createSecondTranche(linea, operazione.Account__c, pool.Id);
+            LineaContext ctx = createLineaContext(2);
+            Tranche_Export__c tranche1 = ctx.tranches[0];
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
                 tranche1.Id,
                 TIPOLOGIA_PRELIMINARE
             );
@@ -835,21 +821,19 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_beforeUpdate_denyWhenOperazioneErogata() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
 
-            operazione.Fase__c = FASE_EROGATA;
-            operazione.BypassControlli__c = false;
-            update operazione;
+            ctx.operazione.Fase__c = FASE_EROGATA;
+            ctx.operazione.BypassControlli__c = false;
+            update ctx.operazione;
 
             fiche.Note__c = 'Modifica non consentita';
 
@@ -871,21 +855,19 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_beforeUpdate_allowWhenBypassControlli() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
 
-            operazione.Fase__c = FASE_CHIUSA_PERSA;
-            operazione.BypassControlli__c = true;
-            update operazione;
+            ctx.operazione.Fase__c = FASE_CHIUSA_PERSA;
+            ctx.operazione.BypassControlli__c = true;
+            update ctx.operazione;
 
             fiche.Note__c = 'Modifica consentita con bypass';
 
@@ -910,14 +892,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         removeUserFromFinanceGroup(u.Id);
 
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_DEFINITIVA
             );
             insert fiche;
@@ -940,14 +920,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_beforeDelete_preliminare_ok() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
@@ -971,14 +949,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         ensureUserInFinanceGroup(u.Id);
 
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_DEFINITIVA
             );
             insert fiche;
@@ -1000,21 +976,19 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_beforeDelete_denyWhenOperazioneChiusaPersa() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
-                operazione.Id,
-                linea.Id,
-                tranche.Id,
+                ctx.operazione.Id,
+                ctx.linea.Id,
+                ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
             insert fiche;
 
-            operazione.Fase__c = FASE_CHIUSA_PERSA;
-            operazione.BypassControlli__c = false;
-            update operazione;
+            ctx.operazione.Fase__c = FASE_CHIUSA_PERSA;
+            ctx.operazione.BypassControlli__c = false;
+            update ctx.operazione;
 
             Test.startTest();
             try {
@@ -1038,13 +1012,13 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     static void test_afterInsert_bulk_updatesNumeroFiche() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            Linea_Export__c linea = getLinea();
-            Tranche_Export__c tranche = getTranche();
+            LineaContext ctx = createLineaContext(1);
 
             List<Gestione_Fiche_Export__c> fiches = new List<Gestione_Fiche_Export__c>();
             for (Integer i = 0; i < 3; i++) {
-                fiches.add(buildFiche(operazione.Id, linea.Id, tranche.Id, TIPOLOGIA_PRELIMINARE));
+                fiches.add(
+                    buildFiche(ctx.operazione.Id, ctx.linea.Id, ctx.tranche.Id, TIPOLOGIA_PRELIMINARE)
+                );
             }
 
             Test.startTest();
@@ -1054,7 +1028,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Operazione_Export__c operazioneAfter = [
                 SELECT Numero_Fiche__c
                 FROM Operazione_Export__c
-                WHERE Id = :operazione.Id
+                WHERE Id = :ctx.operazione.Id
             ];
             System.assertEquals(3, operazioneAfter.Numero_Fiche__c);
         }

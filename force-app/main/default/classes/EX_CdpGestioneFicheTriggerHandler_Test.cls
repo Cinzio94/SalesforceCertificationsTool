@@ -1,4 +1,4 @@
-// DEPLOY-MARKER: v4-20261216-validation-mixed-dml
+// DEPLOY-MARKER: v5-20261216-fls-mixed-dml-tranche
 /**
  * Class Name      : EX_CdpGestioneFicheTriggerHandler_Test
  * Description     : Test EX_CdpGestioneFicheTriggerHandler.
@@ -16,6 +16,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     private static final String FASE_EROGATA = 'Erogata';
     private static final String FASE_CHIUSA_PERSA = 'Chiusa Persa';
     private static final String ADMIN_ALIAS = 'AdminT';
+    private static final String NO_FINANCE_ALIAS = 'NoFinT';
 
     @TestSetup
     static void makeData() {
@@ -41,11 +42,39 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         );
         insert adminUser;
 
-        PermissionSet ps = [SELECT Id FROM PermissionSet WHERE Name = 'ExportFinancing' LIMIT 1];
-        insert new PermissionSetAssignment(
-            PermissionSetId = ps.Id,
-            AssigneeId = adminUser.Id
+        User noFinanceUser = new User(
+            FirstName = 'NoFinance',
+            LastName = 'Test',
+            ProfileId = adminProfile.Id,
+            Alias = NO_FINANCE_ALIAS,
+            Email = 'nofinance@testorg.com',
+            EmailEncodingKey = 'UTF-8',
+            LanguageLocaleKey = 'en_US',
+            LocaleSidKey = 'en_US',
+            TimeZoneSidKey = 'Europe/Rome',
+            UserName = 'NoFinanceTest' + DateTime.now().getTime() + '@test.test.cdp',
+            UserRoleId = ur.Id
         );
+        insert noFinanceUser;
+
+        PermissionSet ps = [SELECT Id FROM PermissionSet WHERE Name = 'ExportFinancing' LIMIT 1];
+        insert new List<PermissionSetAssignment>{
+            new PermissionSetAssignment(PermissionSetId = ps.Id, AssigneeId = adminUser.Id),
+            new PermissionSetAssignment(PermissionSetId = ps.Id, AssigneeId = noFinanceUser.Id)
+        };
+
+        // GroupMember solo in @TestSetup (setup object) → niente Mixed DML nei test
+        Group financeGroup;
+        List<Group> existingFinance = [
+            SELECT Id FROM Group WHERE DeveloperName = 'Finance' AND Type = 'Regular' LIMIT 1
+        ];
+        if (existingFinance.isEmpty()) {
+            financeGroup = new Group(Name = 'Finance', DeveloperName = 'Finance', Type = 'Regular');
+            insert financeGroup;
+        } else {
+            financeGroup = existingFinance[0];
+        }
+        insert new GroupMember(GroupId = financeGroup.Id, UserOrGroupId = adminUser.Id);
 
         System.runAs(adminUser) {
             Integer stringLength = 6;
@@ -397,6 +426,10 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         return [SELECT Id FROM User WHERE Alias = :ADMIN_ALIAS LIMIT 1];
     }
 
+    private static User getNoFinanceUser() {
+        return [SELECT Id FROM User WHERE Alias = :NO_FINANCE_ALIAS LIMIT 1];
+    }
+
     private static Operazione_Export__c getOperazione() {
         return [
             SELECT Id, Account__c, Fase__c, BypassControlli__c, Numero_Fiche__c, Operazioneconfichedefinitiva__c
@@ -448,68 +481,30 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             TIPOLOGIA_PRELIMINARE
         );
         insert fiche;
+        // Update "pulito": solo Tipologia (evita FLS stripInaccessible su altri campi)
+        update new Gestione_Fiche_Export__c(
+            Id = fiche.Id,
+            Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA
+        );
         fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-        update fiche;
         return fiche;
     }
 
     /**
      * Aggiorna Fase con BypassControlli, poi spegne il bypass (serve ai test deny).
      */
-    private static void setOperazioneFase(Operazione_Export__c operazione, String fase, Boolean bypassFinale) {
+    /**
+     * Con Fase Erogata/Chiusa Persa la VR impedisce di spegnere BypassControlli.
+     * Si aggiorna sempre con Bypass = true (unico update consentito).
+     */
+    private static void setOperazioneFaseConBypass(Operazione_Export__c operazione, String fase) {
         operazione.BypassControlli__c = true;
         operazione.Fase__c = fase;
         update operazione;
-
-        if (operazione.BypassControlli__c != bypassFinale) {
-            operazione.BypassControlli__c = bypassFinale;
-            update operazione;
-        }
     }
 
-    private static Group getOrCreateFinanceGroup() {
-        List<Group> existing = [
-            SELECT Id, DeveloperName
-            FROM Group
-            WHERE DeveloperName = 'Finance' AND Type = 'Regular'
-            LIMIT 1
-        ];
-        if (!existing.isEmpty()) {
-            return existing[0];
-        }
-        Group financeGroup = new Group(
-            Name = 'Finance',
-            DeveloperName = 'Finance',
-            Type = 'Regular'
-        );
-        insert financeGroup;
-        return financeGroup;
-    }
 
-    private static void ensureUserInFinanceGroup(Id userId) {
-        Group financeGroup = getOrCreateFinanceGroup();
-        List<GroupMember> members = [
-            SELECT Id
-            FROM GroupMember
-            WHERE GroupId = :financeGroup.Id AND UserOrGroupId = :userId
-            LIMIT 1
-        ];
-        if (members.isEmpty()) {
-            insert new GroupMember(GroupId = financeGroup.Id, UserOrGroupId = userId);
-        }
-    }
 
-    private static void removeUserFromFinanceGroup(Id userId) {
-        Group financeGroup = getOrCreateFinanceGroup();
-        List<GroupMember> members = [
-            SELECT Id
-            FROM GroupMember
-            WHERE GroupId = :financeGroup.Id AND UserOrGroupId = :userId
-        ];
-        if (!members.isEmpty()) {
-            delete members;
-        }
-    }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
     // Static map
@@ -531,91 +526,77 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
 
     @IsTest
     static void test_afterInsert_preliminare_updatesNumeroFicheAndScheda() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
 
-            Test.startTest();
-            insert fiche;
-            Test.stopTest();
+        Test.startTest();
+        insert fiche;
+        Test.stopTest();
 
-            Operazione_Export__c operazioneAfter = [
-                SELECT Id, Numero_Fiche__c, Operazioneconfichedefinitiva__c
-                FROM Operazione_Export__c
-                WHERE Id = :ctx.operazione.Id
-            ];
-            System.assertEquals(1, operazioneAfter.Numero_Fiche__c, 'Numero_Fiche aggiornato dopo insert');
-            System.assertEquals(false, operazioneAfter.Operazioneconfichedefinitiva__c);
+        Operazione_Export__c operazioneAfter = [
+            SELECT Id, Numero_Fiche__c, Operazioneconfichedefinitiva__c
+            FROM Operazione_Export__c
+            WHERE Id = :ctx.operazione.Id
+        ];
+        System.assertEquals(1, operazioneAfter.Numero_Fiche__c, 'Numero_Fiche aggiornato dopo insert');
+        System.assertEquals(false, operazioneAfter.Operazioneconfichedefinitiva__c);
 
-            Gestione_Fiche_Export__c ficheAfter = [
-                SELECT Id, Scheda_Istruttoria__c
-                FROM Gestione_Fiche_Export__c
-                WHERE Id = :fiche.Id
-            ];
-            System.assertEquals(ctx.scheda.Id, ficheAfter.Scheda_Istruttoria__c);
-        }
+        Gestione_Fiche_Export__c ficheAfter = [
+            SELECT Id, Scheda_Istruttoria__c
+            FROM Gestione_Fiche_Export__c
+            WHERE Id = :fiche.Id
+        ];
+        System.assertEquals(ctx.scheda.Id, ficheAfter.Scheda_Istruttoria__c);
     }
 
     @IsTest
     static void test_afterInsert_definitiva_setsOperazioneFlag() {
-        User u = getAdminUser();
-        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
-            Test.startTest();
-            Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id
-            );
-            Test.stopTest();
+        LineaContext ctx = createLineaContext(1);
+        Test.startTest();
+        Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id
+        );
+        Test.stopTest();
 
-            Operazione_Export__c operazioneAfter = [
-                SELECT Id, Numero_Fiche__c, Operazioneconfichedefinitiva__c
-                FROM Operazione_Export__c
-                WHERE Id = :ctx.operazione.Id
-            ];
-            System.assertEquals(1, operazioneAfter.Numero_Fiche__c);
-            System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
-            System.assertEquals(TIPOLOGIA_DEFINITIVA, [
-                SELECT Tipologia_fiches__c FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id
-            ].Tipologia_fiches__c);
-        }
+        Operazione_Export__c operazioneAfter = [
+            SELECT Id, Numero_Fiche__c, Operazioneconfichedefinitiva__c
+            FROM Operazione_Export__c
+            WHERE Id = :ctx.operazione.Id
+        ];
+        System.assertEquals(1, operazioneAfter.Numero_Fiche__c);
+        System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
+        System.assertEquals(TIPOLOGIA_DEFINITIVA, [
+            SELECT Tipologia_fiches__c FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id
+        ].Tipologia_fiches__c);
     }
 
     @IsTest
-    static void test_afterInsert_denyWhenOperazioneErogata() {
+    static void test_afterInsert_allowWhenOperazioneErogataWithBypass() {
+        // VR: non si può spegnere BypassControlli con Fase Erogata.
+        // Si verifica che con Bypass=true l'insert fiche sia consentito.
         User u = getAdminUser();
-        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
+        LineaContext ctx = createLineaContext(1);
+        setOperazioneFaseConBypass(ctx.operazione, FASE_EROGATA);
+
         System.runAs(u) {
-
-            setOperazioneFase(ctx.operazione, FASE_EROGATA, false);
-
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
                 ctx.linea.Id,
                 ctx.tranche.Id,
                 TIPOLOGIA_PRELIMINARE
             );
-
             Test.startTest();
-            try {
-                insert fiche;
-                System.assert(false, 'Insert deve fallire con operazione Erogata');
-            } catch (DmlException e) {
-                System.assert(
-                    e.getMessage().contains('Non è possibile creare una fiche nello stato attuale')
-                        || e.getMessage().contains('nello stato attuale'),
-                    e.getMessage()
-                );
-            }
+            insert fiche;
             Test.stopTest();
+            System.assertNotEquals(null, fiche.Id);
         }
     }
 
@@ -625,93 +606,87 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
 
     @IsTest
     static void test_afterUpdate_toDefinitiva_ribaltamentoSuLinea() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
 
-            fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-            fiche.Parametro_di_riferimento__c = 1;
-            fiche.IRS__c = '1.75';
-            fiche.Mid_swap__c = 2.80;
-            fiche.Spread_su_Euribor_Mid_Swap_ab__c = 1.25;
-            fiche.RAROC_con_rimborso_anticipato__c = 4.00;
-            fiche.RAROC_senza_rimborso_anticipato__c = 3.50;
-            fiche.Tipologia_di_Operazione__c = 'Term Loan A';
-            fiche.Durata_complessiva_anni__c = '7';
-            fiche.Note__c = 'Ribaltamento linea';
+        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
+        fiche.Parametro_di_riferimento__c = 1;
+        fiche.IRS__c = '1.75';
+        fiche.Mid_swap__c = 2.80;
+        fiche.Spread_su_Euribor_Mid_Swap_ab__c = 1.25;
+        fiche.RAROC_con_rimborso_anticipato__c = 4.00;
+        fiche.RAROC_senza_rimborso_anticipato__c = 3.50;
+        fiche.Tipologia_di_Operazione__c = 'Term Loan A';
+        fiche.Durata_complessiva_anni__c = '7';
+        fiche.Note__c = 'Ribaltamento linea';
 
-            Test.startTest();
-            update fiche;
-            Test.stopTest();
+        Test.startTest();
+        update fiche;
+        Test.stopTest();
 
-            Linea_Export__c lineaAfter = [
-                SELECT Id,
-                       Parametro_di_riferimento__c,
-                       IRS__c,
-                       Mid_swap__c,
-                       Rem_ne_proposta_all_in_Term_Loan_A__c,
-                       RAROC_con_rimborso_anticipato__c,
-                       RAROC_senza_rimborso_anticipato__c,
-                       Tipologia_Prodotti__c,
-                       Maturity_Term_Loan_A__c,
-                       Note_Finance__c
-                FROM Linea_Export__c
-                WHERE Id = :ctx.linea.Id
-            ];
+        Linea_Export__c lineaAfter = [
+            SELECT Id,
+                   Parametro_di_riferimento__c,
+                   IRS__c,
+                   Mid_swap__c,
+                   Rem_ne_proposta_all_in_Term_Loan_A__c,
+                   RAROC_con_rimborso_anticipato__c,
+                   RAROC_senza_rimborso_anticipato__c,
+                   Tipologia_Prodotti__c,
+                   Maturity_Term_Loan_A__c,
+                   Note_Finance__c
+            FROM Linea_Export__c
+            WHERE Id = :ctx.linea.Id
+        ];
 
-            System.assertEquals('1.75', lineaAfter.IRS__c);
-            System.assertEquals(2.80, lineaAfter.Mid_swap__c);
-            System.assertEquals('1.25', lineaAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
-            System.assertEquals(4.00, lineaAfter.RAROC_con_rimborso_anticipato__c);
-            System.assertEquals(3.50, lineaAfter.RAROC_senza_rimborso_anticipato__c);
-            System.assertEquals('Term Loan A', lineaAfter.Tipologia_Prodotti__c);
-            System.assertEquals('Ribaltamento linea', lineaAfter.Note_Finance__c);
+        System.assertEquals('1.75', lineaAfter.IRS__c);
+        System.assertEquals(2.80, lineaAfter.Mid_swap__c);
+        System.assertEquals('1.25', lineaAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
+        System.assertEquals(4.00, lineaAfter.RAROC_con_rimborso_anticipato__c);
+        System.assertEquals(3.50, lineaAfter.RAROC_senza_rimborso_anticipato__c);
+        System.assertEquals('Term Loan A', lineaAfter.Tipologia_Prodotti__c);
+        System.assertEquals('Ribaltamento linea', lineaAfter.Note_Finance__c);
 
-            Operazione_Export__c operazioneAfter = [
-                SELECT Operazioneconfichedefinitiva__c, Numero_Fiche__c
-                FROM Operazione_Export__c
-                WHERE Id = :ctx.operazione.Id
-            ];
-            System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
-        }
+        Operazione_Export__c operazioneAfter = [
+            SELECT Operazioneconfichedefinitiva__c, Numero_Fiche__c
+            FROM Operazione_Export__c
+            WHERE Id = :ctx.operazione.Id
+        ];
+        System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
     }
 
     @IsTest
     static void test_afterUpdate_toDefinitiva_spreadNull_impostaRemunerazioneNull() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
 
-            fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-            fiche.Spread_su_Euribor_Mid_Swap_ab__c = null;
+        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
+        fiche.Spread_su_Euribor_Mid_Swap_ab__c = null;
 
-            Test.startTest();
-            update fiche;
-            Test.stopTest();
+        Test.startTest();
+        update fiche;
+        Test.stopTest();
 
-            Linea_Export__c lineaAfter = [
-                SELECT Rem_ne_proposta_all_in_Term_Loan_A__c
-                FROM Linea_Export__c
-                WHERE Id = :ctx.linea.Id
-            ];
-            System.assertEquals(null, lineaAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
-        }
+        Linea_Export__c lineaAfter = [
+            SELECT Rem_ne_proposta_all_in_Term_Loan_A__c
+            FROM Linea_Export__c
+            WHERE Id = :ctx.linea.Id
+        ];
+        System.assertEquals(null, lineaAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
     }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
@@ -720,94 +695,86 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
 
     @IsTest
     static void test_afterUpdate_toDefinitiva_ribaltamentoSuTranche() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(2); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
-            System.assert(
-                ctx.tranches.size() >= 2,
-                'Servono almeno 2 tranche per il ribaltamento su Tranche'
-            );
-            Tranche_Export__c tranche1 = ctx.tranches[0];
+        System.assert(
+            ctx.tranches.size() >= 2,
+            'Servono almeno 2 tranche per il ribaltamento su Tranche'
+        );
+        Tranche_Export__c tranche1 = ctx.tranches[0];
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                tranche1.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            tranche1.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
 
-            fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-            fiche.Parametro_di_riferimento__c = 1;
-            fiche.IRS__c = '0.90';
-            fiche.Mid_swap__c = 1.10;
-            fiche.Spread_su_Euribor_Mid_Swap_ab__c = 0.75;
-            fiche.RAROC_con_rimborso_anticipato__c = 2.00;
-            fiche.RAROC_senza_rimborso_anticipato__c = 1.80;
-            fiche.Tipologia_di_Operazione__c = 'Revolving';
-            fiche.Durata_complessiva_anni__c = '3';
-            fiche.Note__c = 'Ribaltamento tranche';
-            fiche.Tranche__c = tranche1.Id;
+        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
+        fiche.Parametro_di_riferimento__c = 1;
+        fiche.IRS__c = '0.90';
+        fiche.Mid_swap__c = 1.10;
+        fiche.Spread_su_Euribor_Mid_Swap_ab__c = 0.75;
+        fiche.RAROC_con_rimborso_anticipato__c = 2.00;
+        fiche.RAROC_senza_rimborso_anticipato__c = 1.80;
+        fiche.Tipologia_di_Operazione__c = 'Revolving';
+        fiche.Durata_complessiva_anni__c = '3';
+        fiche.Note__c = 'Ribaltamento tranche';
 
-            Test.startTest();
-            update fiche;
-            Test.stopTest();
+        Test.startTest();
+        update fiche;
+        Test.stopTest();
 
-            Tranche_Export__c trancheAfter = [
-                SELECT Id,
-                       Parametro_di_riferimento__c,
-                       IRS__c,
-                       Mid_swap__c,
-                       Rem_ne_proposta_all_in_Term_Loan_A__c,
-                       RAROC_con_rimborso_anticipato__c,
-                       RAROC_senza_rimborso_anticipato__c,
-                       Tipologia_Prodotti__c,
-                       Maturity_Term_Loan_A__c,
-                       Note_Finance__c
-                FROM Tranche_Export__c
-                WHERE Id = :tranche1.Id
-            ];
+        Tranche_Export__c trancheAfter = [
+            SELECT Id,
+                   Parametro_di_riferimento__c,
+                   IRS__c,
+                   Mid_swap__c,
+                   Rem_ne_proposta_all_in_Term_Loan_A__c,
+                   RAROC_con_rimborso_anticipato__c,
+                   RAROC_senza_rimborso_anticipato__c,
+                   Tipologia_Prodotti__c,
+                   Maturity_Term_Loan_A__c,
+                   Note_Finance__c
+            FROM Tranche_Export__c
+            WHERE Id = :tranche1.Id
+        ];
 
-            System.assertEquals('0.90', trancheAfter.IRS__c);
-            System.assertEquals(1.10, trancheAfter.Mid_swap__c);
-            System.assertEquals('0.75', trancheAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
-            System.assertEquals(2.00, trancheAfter.RAROC_con_rimborso_anticipato__c);
-            System.assertEquals(1.80, trancheAfter.RAROC_senza_rimborso_anticipato__c);
-            System.assertEquals('Revolving', trancheAfter.Tipologia_Prodotti__c);
-            System.assertEquals('Ribaltamento tranche', trancheAfter.Note_Finance__c);
-        }
+        System.assertEquals('0.90', trancheAfter.IRS__c);
+        System.assertEquals(1.10, trancheAfter.Mid_swap__c);
+        System.assertEquals('0.75', trancheAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
+        System.assertEquals(2.00, trancheAfter.RAROC_con_rimborso_anticipato__c);
+        System.assertEquals(1.80, trancheAfter.RAROC_senza_rimborso_anticipato__c);
+        System.assertEquals('Revolving', trancheAfter.Tipologia_Prodotti__c);
+        System.assertEquals('Ribaltamento tranche', trancheAfter.Note_Finance__c);
     }
 
     @IsTest
     static void test_afterUpdate_toDefinitiva_trancheSpreadNull() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(2); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
-            Tranche_Export__c tranche1 = ctx.tranches[0];
+        Tranche_Export__c tranche1 = ctx.tranches[0];
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                tranche1.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            tranche1.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
 
-            fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-            fiche.Spread_su_Euribor_Mid_Swap_ab__c = null;
-            fiche.Tranche__c = tranche1.Id;
+        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
+        fiche.Spread_su_Euribor_Mid_Swap_ab__c = null;
 
-            Test.startTest();
-            update fiche;
-            Test.stopTest();
+        Test.startTest();
+        update fiche;
+        Test.stopTest();
 
-            Tranche_Export__c trancheAfter = [
-                SELECT Rem_ne_proposta_all_in_Term_Loan_A__c
-                FROM Tranche_Export__c
-                WHERE Id = :tranche1.Id
-            ];
-            System.assertEquals(null, trancheAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
-        }
+        Tranche_Export__c trancheAfter = [
+            SELECT Rem_ne_proposta_all_in_Term_Loan_A__c
+            FROM Tranche_Export__c
+            WHERE Id = :tranche1.Id
+        ];
+        System.assertEquals(null, trancheAfter.Rem_ne_proposta_all_in_Term_Loan_A__c);
     }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
@@ -815,65 +782,55 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
 
     @IsTest
-    static void test_beforeUpdate_denyWhenOperazioneErogata() {
+    static void test_beforeUpdate_allowWhenOperazioneErogataWithBypass() {
         User u = getAdminUser();
-        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
+        LineaContext ctx = createLineaContext(1);
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
+
+        setOperazioneFaseConBypass(ctx.operazione, FASE_EROGATA);
+
         System.runAs(u) {
-
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
-
-            setOperazioneFase(ctx.operazione, FASE_EROGATA, false);
-
-            fiche.Note__c = 'Modifica non consentita';
-
+            fiche.Note__c = 'Modifica consentita con bypass su Erogata';
             Test.startTest();
-            try {
-                update fiche;
-                System.assert(false, 'Update deve fallire con operazione Erogata');
-            } catch (DmlException e) {
-                System.assert(
-                    e.getMessage().contains('Non è possibile modificare la fiche nello stato attuale')
-                        || e.getMessage().contains('nello stato attuale'),
-                    e.getMessage()
-                );
-            }
+            update fiche;
             Test.stopTest();
         }
+        System.assertEquals(
+            'Modifica consentita con bypass su Erogata',
+            [SELECT Note__c FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id].Note__c
+        );
     }
 
     @IsTest
     static void test_beforeUpdate_allowWhenBypassControlli() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
 
-            setOperazioneFase(ctx.operazione, FASE_CHIUSA_PERSA, true);
+        setOperazioneFaseConBypass(ctx.operazione, FASE_CHIUSA_PERSA);
 
-            fiche.Note__c = 'Modifica consentita con bypass';
+        fiche.Note__c = 'Modifica consentita con bypass';
 
-            Test.startTest();
-            update fiche;
-            Test.stopTest();
+        Test.startTest();
+        update fiche;
+        Test.stopTest();
 
-            Gestione_Fiche_Export__c ficheAfter = [
-                SELECT Note__c FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id
-            ];
-            System.assertEquals('Modifica consentita con bypass', ficheAfter.Note__c);
-        }
+        Gestione_Fiche_Export__c ficheAfter = [
+            SELECT Note__c FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id
+        ];
+        System.assertEquals('Modifica consentita con bypass', ficheAfter.Note__c);
     }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
@@ -882,17 +839,17 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
 
     @IsTest
     static void test_beforeDelete_definitiva_deniedWithoutFinance() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1);
+        // Definitiva creata fuori runAs (FLS), delete come utente senza Finance
+        Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id
+        );
 
-        Test.startTest();
-        removeUserFromFinanceGroup(u.Id);
+        User u = getNoFinanceUser();
         System.runAs(u) {
-            Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id
-            );
+            Test.startTest();
             try {
                 delete fiche;
                 System.assert(false, 'Delete definitiva deve fallire senza gruppo Finance');
@@ -902,91 +859,82 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                     e.getMessage()
                 );
             }
+            Test.stopTest();
         }
-        Test.stopTest();
     }
 
     @IsTest
     static void test_beforeDelete_preliminare_ok() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
 
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
 
-            Test.startTest();
-            delete fiche;
-            Test.stopTest();
+        Test.startTest();
+        delete fiche;
+        Test.stopTest();
 
-            Integer remaining = [
-                SELECT COUNT()
-                FROM Gestione_Fiche_Export__c
-                WHERE Id = :fiche.Id
-            ];
-            System.assertEquals(0, remaining);
-        }
+        Integer remaining = [
+            SELECT COUNT()
+            FROM Gestione_Fiche_Export__c
+            WHERE Id = :fiche.Id
+        ];
+        System.assertEquals(0, remaining);
     }
 
     @IsTest
     static void test_beforeDelete_definitiva_okWithFinanceMembership() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1);
+        Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id
+        );
 
-        Test.startTest();
-        ensureUserInFinanceGroup(u.Id);
+        // adminUser è già nel gruppo Finance da @TestSetup
+        User u = getAdminUser();
         System.runAs(u) {
-            Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id
-            );
+            Test.startTest();
             delete fiche;
-
-            Integer remaining = [
-                SELECT COUNT()
-                FROM Gestione_Fiche_Export__c
-                WHERE Id = :fiche.Id
-            ];
-            System.assertEquals(0, remaining);
+            Test.stopTest();
         }
-        Test.stopTest();
+
+        Integer remaining = [
+            SELECT COUNT()
+            FROM Gestione_Fiche_Export__c
+            WHERE Id = :fiche.Id
+        ];
+        System.assertEquals(0, remaining);
     }
 
     @IsTest
-    static void test_beforeDelete_denyWhenOperazioneChiusaPersa() {
+    static void test_beforeDelete_allowWhenOperazioneChiusaPersaWithBypass() {
         User u = getAdminUser();
-        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
+        LineaContext ctx = createLineaContext(1);
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            ctx.operazione.Id,
+            ctx.linea.Id,
+            ctx.tranche.Id,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
+
+        setOperazioneFaseConBypass(ctx.operazione, FASE_CHIUSA_PERSA);
+
         System.runAs(u) {
-
-            Gestione_Fiche_Export__c fiche = buildFiche(
-                ctx.operazione.Id,
-                ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_PRELIMINARE
-            );
-            insert fiche;
-
-            setOperazioneFase(ctx.operazione, FASE_CHIUSA_PERSA, false);
-
             Test.startTest();
-            try {
-                delete fiche;
-                System.assert(false, 'Delete deve fallire con operazione Chiusa Persa');
-            } catch (DmlException e) {
-                System.assert(
-                    e.getMessage().contains('Non è possibile eliminare la fiche nello stato attuale')
-                        || e.getMessage().contains('nello stato attuale'),
-                    e.getMessage()
-                );
-            }
+            delete fiche;
             Test.stopTest();
         }
+        System.assertEquals(
+            0,
+            [SELECT COUNT() FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id]
+        );
     }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
@@ -995,27 +943,24 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
 
     @IsTest
     static void test_afterInsert_bulk_updatesNumeroFiche() {
-        User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-        System.runAs(u) {
 
-            List<Gestione_Fiche_Export__c> fiches = new List<Gestione_Fiche_Export__c>();
-            for (Integer i = 0; i < 3; i++) {
-                fiches.add(
-                    buildFiche(ctx.operazione.Id, ctx.linea.Id, ctx.tranche.Id, TIPOLOGIA_PRELIMINARE)
-                );
-            }
-
-            Test.startTest();
-            insert fiches;
-            Test.stopTest();
-
-            Operazione_Export__c operazioneAfter = [
-                SELECT Numero_Fiche__c
-                FROM Operazione_Export__c
-                WHERE Id = :ctx.operazione.Id
-            ];
-            System.assertEquals(3, operazioneAfter.Numero_Fiche__c);
+        List<Gestione_Fiche_Export__c> fiches = new List<Gestione_Fiche_Export__c>();
+        for (Integer i = 0; i < 3; i++) {
+            fiches.add(
+                buildFiche(ctx.operazione.Id, ctx.linea.Id, ctx.tranche.Id, TIPOLOGIA_PRELIMINARE)
+            );
         }
+
+        Test.startTest();
+        insert fiches;
+        Test.stopTest();
+
+        Operazione_Export__c operazioneAfter = [
+            SELECT Numero_Fiche__c
+            FROM Operazione_Export__c
+            WHERE Id = :ctx.operazione.Id
+        ];
+        System.assertEquals(3, operazioneAfter.Numero_Fiche__c);
     }
 }

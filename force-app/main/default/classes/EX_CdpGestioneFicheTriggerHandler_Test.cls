@@ -6,7 +6,9 @@
  *                   - createLineaContext: fuori da System.runAs
  *                   - Definitiva: insert Preliminare poi update (VR blocca create Definitiva)
  *                   - Spread/Componente funding obbligatori in insert
- *                   - GroupMember separato con Test.startTest (Mixed DML)
+ *                   - GroupMember Finance solo in @TestSetup (no Mixed DML)
+ *                   - Tranche__c non riscritto in update (non writeable)
+ *                   - Fase finale solo con BypassControlli=true
  */
 @IsTest
 private class EX_CdpGestioneFicheTriggerHandler_Test {

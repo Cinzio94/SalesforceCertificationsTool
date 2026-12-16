@@ -180,11 +180,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         ];
         System.assert(!ctx.tranches.isEmpty(), 'Il trigger Linea deve creare almeno una Tranche');
         ctx.tranche = ctx.tranches[0];
-
-        // Update tranche come in EXP_SetVariazioneGalileoTest (nel test method, non in @TestSetup)
-        updateTrancheDefaults(ctx.tranche, ctx.operazione.Account__c, ctx.pool.Id);
-        update ctx.tranche;
-
+        // Niente update su Tranche_Export__c: con ExportFinancing diversi campi
+        // risultano inaccessible (FLS). Per i test handler basta l'Id auto-creato.
         return ctx;
     }
 
@@ -393,39 +390,6 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         linea2.Importo_deliberato__c = 500000;
         linea2.Importo_stipulato_Div__c = 500000;
         return linea2;
-    }
-
-    private static void updateTrancheDefaults(Tranche_Export__c tranche, Id accountId, Id poolId) {
-        tranche.Valuta__c = 'EUR';
-        tranche.Importo_totale_finanziamento__c = 11500000;
-        tranche.Ammontare__c = 11500000;
-        tranche.Tipologia_tasso__c = 'FISSO';
-        tranche.Pre_ammortamento__c = '48';
-        tranche.Forma_tecnica__c = 'Garanzie Finanziaria';
-        tranche.Percentuale_copertura_CDP_sottostante__c = 115;
-        tranche.Percentuale_prima_perdita__c = 100;
-        tranche.IRS__c = '2';
-        tranche.Data_di_Delibera__c = Date.today();
-        tranche.Importo_deliberato__c = 11500000;
-        tranche.Importo_stipulato__c = 11500000;
-        tranche.Periodicit__c = 'SEMESTRALE';
-        tranche.Esito_Test_SPPI__c = 'Superato';
-        tranche.Flag_legge_del_contratto_italiana__c = true;
-        tranche.Durata_sottostante__c = 222;
-        tranche.Importo_massimo_garantito__c = 11500000;
-        tranche.Tipologia_Tasso_Pam__c = 'FISSO';
-        tranche.Parametro_Pam__c = 'IRS01Y';
-        tranche.Periodicit_Pam__c = 'SEMESTRALE';
-        tranche.Tipologia_sottostante__c = 'FINANZIAMENTO';
-        tranche.Tipologia_oggetto_del_finanziamento__c = 'Altre Opere Idriche, Marittime e Fognarie';
-        tranche.Beneficiario_Garanzia_Sottostante__c = accountId;
-        tranche.Raroc_tabella_di_riferimento__c = '5%';
-        tranche.Tasso_di_Interesse_Eco__c = 2;
-        tranche.TIT_Scheda__c = 2;
-        tranche.Pool__c = true;
-        tranche.Importo_stipulato_Div__c = 500000;
-        tranche.Importo_stipulato__c = 500000;
-        tranche.Gruppo_Banche__c = poolId;
     }
 
     private static User getAdminUser() {

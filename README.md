@@ -7,29 +7,35 @@ Classe di test Apex per `EX_CdpGestioneFicheTriggerHandler`.
 - `force-app/main/default/classes/EX_CdpGestioneFicheTriggerHandler_Test.cls`
 - `force-app/main/default/classes/EX_CdpGestioneFicheTriggerHandler_Test.cls-meta.xml`
 
-## Copertura
+## Setup dati
 
-| Scenario | Metodo di test |
+Allineato a `EXP_SetVariazioneGalileoTest`:
+
+1. User System Administrator + PermissionSet `ExportFinancing`
+2. Product2, Dominio Comuni GAL, Mapping Domini Galileo (TOF/NORMA/AMBITO/BU)
+3. Account `IMP_Account_Cliente`
+4. `Operazione_Export__c` (Fase `In delibera`, `BypassControlli__c = true`)
+5. `Pool_Export__c` + `Linea_Export__c` (tranche auto-generata)
+6. Update Scheda Istruttoria collegata all'operazione
+
+I test girano in `System.runAs` sull'utente admin di setup. Tipologia fiche non definitiva: **`Preliminare`**.
+
+## Coverage
+
+| Scenario | Metodo |
 |---|---|
 | Mappa statica record type | `test_optFicheRecordTypesMap_populated` |
-| Insert provvisoria → `Numero_Fiche__c` + link Scheda | `test_afterInsert_provvisoria_updatesNumeroFicheAndScheda` |
+| Insert preliminare → Numero_Fiche + Scheda | `test_afterInsert_preliminare_updatesNumeroFicheAndScheda` |
 | Insert definitiva → flag operazione | `test_afterInsert_definitiva_setsOperazioneFlag` |
-| Insert bloccata (Fase Erogata) | `test_afterInsert_denyWhenOperazioneErogata` |
-| Update → Definitiva, 1 tranche → ribaltamento Linea | `test_afterUpdate_toDefinitiva_ribaltamentoSuLinea` |
+| Insert bloccata (Erogata) | `test_afterInsert_denyWhenOperazioneErogata` |
+| Update → Definitiva, ribaltamento Linea | `test_afterUpdate_toDefinitiva_ribaltamentoSuLinea` |
 | Update → Definitiva, spread null su Linea | `test_afterUpdate_toDefinitiva_spreadNull_impostaRemunerazioneNull` |
-| Update → Definitiva, N tranche → ribaltamento Tranche | `test_afterUpdate_toDefinitiva_ribaltamentoSuTranche` |
+| Update → Definitiva, ribaltamento Tranche | `test_afterUpdate_toDefinitiva_ribaltamentoSuTranche` |
 | Update → Definitiva, spread null su Tranche | `test_afterUpdate_toDefinitiva_trancheSpreadNull` |
-| Update bloccata (Fase Erogata) | `test_beforeUpdate_denyWhenOperazioneErogata` |
-| Update consentita con `BypassControlli__c` | `test_beforeUpdate_allowWhenBypassControlli` |
+| Update bloccata (Erogata) | `test_beforeUpdate_denyWhenOperazioneErogata` |
+| Update con BypassControlli | `test_beforeUpdate_allowWhenBypassControlli` |
 | Delete definitiva senza Finance | `test_beforeDelete_definitiva_deniedWithoutFinance` |
 | Delete definitiva con Finance | `test_beforeDelete_definitiva_okWithFinanceMembership` |
-| Delete provvisoria OK | `test_beforeDelete_provvisoria_ok` |
+| Delete preliminare OK | `test_beforeDelete_preliminare_ok` |
 | Delete bloccata (Chiusa Persa) | `test_beforeDelete_denyWhenOperazioneChiusaPersa` |
 | Bulk insert | `test_afterInsert_bulk_updatesNumeroFiche` |
-
-## Note per il deploy
-
-1. Deployare solo la test class sull'org dove esiste già l'handler e il trigger su `Gestione_Fiche_Export__c`.
-2. Adeguare `@TestSetup` se Operazione/Linea/Tranche/Scheda hanno validation rule o campi obbligatori specifici dell'org.
-3. Verificare che i valori picklist `Tipologia_fiches__c` (`Provvisoria` / `Definitiva`) e `Fase__c` (`Erogata`, `Chiusa Persa`, `In Istruttoria`) siano validi nell'org; in caso contrario sostituirli con valori equivalenti.
-4. Il gruppo `Finance` (DeveloperName) viene creato in test se assente; se esiste già viene riusato.

@@ -1,4 +1,4 @@
-// DEPLOY-MARKER: v6-20261216-percorso-matrice-rischio
+// DEPLOY-MARKER: v7-20261216-vr-percorso-non-standard
 /**
  * Class Name      : EX_CdpGestioneFicheTriggerHandler_Test
  * Description     : Test EX_CdpGestioneFicheTriggerHandler.
@@ -19,8 +19,10 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     private static final String FASE_CHIUSA_PERSA = 'Chiusa Persa';
     private static final String ADMIN_ALIAS = 'AdminT';
     private static final String NO_FINANCE_ALIAS = 'NoFinT';
-    // VR Definitiva: Tipologia percorso matrice di rischio (valore Standard → no Non Standard)
-    private static final String PERCORSO_MATRICE_STANDARD = 'Standard';
+    // VR Definitiva: con "Non Standard" basta popolare Percorso_matrice_di_rischio_non_standard__c
+    // (con "Standard" servirebbe anche il lookup Percorso_matrici__c)
+    private static final String PERCORSO_MATRICE_TIPO = 'Non Standard';
+    private static final String PERCORSO_MATRICE_NS_VALUE = 'Test percorso matrice non standard';
 
     @TestSetup
     static void makeData() {
@@ -467,13 +469,15 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             IRS__c = '1.10',
             Tipologia_di_Operazione__c = 'Term Loan',
             Note__c = 'Nota test finance',
-            Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_STANDARD
+            Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_TIPO,
+            Percorso_matrice_di_rischio_non_standard__c = PERCORSO_MATRICE_NS_VALUE
         );
     }
 
     /**
-     * La VR blocca la create di Fiche Definitiva: si inserisce Preliminare e si aggiorna.
-     * Serve anche Tipologia_percorso_matrice_di_rischio__c (es. Standard).
+     * VR Definitiva (ISPICKVAL Tipologia_fiches__c Definitiva + ISCHANGED):
+     * - Tipologia_percorso_matrice_di_rischio__c = Non Standard
+     * - Percorso_matrice_di_rischio_non_standard__c valorizzato
      */
     private static Gestione_Fiche_Export__c insertThenMakeDefinitiva(
         Id operazioneId,
@@ -490,16 +494,18 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         update new Gestione_Fiche_Export__c(
             Id = fiche.Id,
             Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA,
-            Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_STANDARD
+            Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_TIPO,
+            Percorso_matrice_di_rischio_non_standard__c = PERCORSO_MATRICE_NS_VALUE
         );
         fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
         return fiche;
     }
 
-    /** Update pulito verso Definitiva + campi ribaltamento (evita FLS su sObject "sporco"). */
+    /** Update pulito verso Definitiva + campi ribaltamento (soddisfa la VR percorso matrice). */
     private static void updateToDefinitiva(Gestione_Fiche_Export__c values) {
         values.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
-        values.Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_STANDARD;
+        values.Tipologia_percorso_matrice_di_rischio__c = PERCORSO_MATRICE_TIPO;
+        values.Percorso_matrice_di_rischio_non_standard__c = PERCORSO_MATRICE_NS_VALUE;
         update values;
     }
 

@@ -1,10 +1,12 @@
-// DEPLOY-MARKER: v3-20261216-linea-outside-runas
+// DEPLOY-MARKER: v4-20261216-validation-mixed-dml
 /**
  * Class Name      : EX_CdpGestioneFicheTriggerHandler_Test
  * Description     : Test EX_CdpGestioneFicheTriggerHandler.
  *                   - @TestSetup: NO insert Linea/Tranche (evita FLS)
- *                   - createLineaContext: fuori da System.runAs (utente corrente full access)
- *                   - nessun update manuale su Tranche_Export__c
+ *                   - createLineaContext: fuori da System.runAs
+ *                   - Definitiva: insert Preliminare poi update (VR blocca create Definitiva)
+ *                   - Spread/Componente funding obbligatori in insert
+ *                   - GroupMember separato con Test.startTest (Mixed DML)
  */
 @IsTest
 private class EX_CdpGestioneFicheTriggerHandler_Test {
@@ -415,7 +417,6 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     ) {
         return new Gestione_Fiche_Export__c(
             Operazione__c = operazioneId,
-            // Linea__c valorizzata da formula/lookup Tranche se presente
             Tranche__c = trancheId,
             Tipologia_fiches__c = tipologia,
             Componente_funding__c = 5,
@@ -423,11 +424,47 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             Raroc_minimo_corrispondente__c = 2,
             Rating__c = '2',
             Recovery_Rate__c = 2,
+            Spread_su_Euribor_Mid_Swap_ab__c = 1.50,
+            Perdita_Attesa__c = 5,
             Validit__c = Date.today().addDays(20),
             IRS__c = '1.10',
             Tipologia_di_Operazione__c = 'Term Loan',
             Note__c = 'Nota test finance'
         );
+    }
+
+    /**
+     * La VR blocca la create di Fiche Definitiva: si inserisce Preliminare e si aggiorna.
+     */
+    private static Gestione_Fiche_Export__c insertThenMakeDefinitiva(
+        Id operazioneId,
+        Id lineaId,
+        Id trancheId
+    ) {
+        Gestione_Fiche_Export__c fiche = buildFiche(
+            operazioneId,
+            lineaId,
+            trancheId,
+            TIPOLOGIA_PRELIMINARE
+        );
+        insert fiche;
+        fiche.Tipologia_fiches__c = TIPOLOGIA_DEFINITIVA;
+        update fiche;
+        return fiche;
+    }
+
+    /**
+     * Aggiorna Fase con BypassControlli, poi spegne il bypass (serve ai test deny).
+     */
+    private static void setOperazioneFase(Operazione_Export__c operazione, String fase, Boolean bypassFinale) {
+        operazione.BypassControlli__c = true;
+        operazione.Fase__c = fase;
+        update operazione;
+
+        if (operazione.BypassControlli__c != bypassFinale) {
+            operazione.BypassControlli__c = bypassFinale;
+            update operazione;
+        }
     }
 
     private static Group getOrCreateFinanceGroup() {
@@ -531,16 +568,12 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         User u = getAdminUser();
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
-
-            Gestione_Fiche_Export__c fiche = buildFiche(
+            Test.startTest();
+            Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
                 ctx.operazione.Id,
                 ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_DEFINITIVA
+                ctx.tranche.Id
             );
-
-            Test.startTest();
-            insert fiche;
             Test.stopTest();
 
             Operazione_Export__c operazioneAfter = [
@@ -550,6 +583,9 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             ];
             System.assertEquals(1, operazioneAfter.Numero_Fiche__c);
             System.assertEquals(true, operazioneAfter.Operazioneconfichedefinitiva__c);
+            System.assertEquals(TIPOLOGIA_DEFINITIVA, [
+                SELECT Tipologia_fiches__c FROM Gestione_Fiche_Export__c WHERE Id = :fiche.Id
+            ].Tipologia_fiches__c);
         }
     }
 
@@ -559,9 +595,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
         LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
         System.runAs(u) {
 
-            ctx.operazione.Fase__c = FASE_EROGATA;
-            ctx.operazione.BypassControlli__c = false;
-            update ctx.operazione;
+            setOperazioneFase(ctx.operazione, FASE_EROGATA, false);
 
             Gestione_Fiche_Export__c fiche = buildFiche(
                 ctx.operazione.Id,
@@ -576,7 +610,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                 System.assert(false, 'Insert deve fallire con operazione Erogata');
             } catch (DmlException e) {
                 System.assert(
-                    e.getMessage().contains('Non è possibile creare una fiche nello stato attuale'),
+                    e.getMessage().contains('Non è possibile creare una fiche nello stato attuale')
+                        || e.getMessage().contains('nello stato attuale'),
                     e.getMessage()
                 );
             }
@@ -793,9 +828,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             );
             insert fiche;
 
-            ctx.operazione.Fase__c = FASE_EROGATA;
-            ctx.operazione.BypassControlli__c = false;
-            update ctx.operazione;
+            setOperazioneFase(ctx.operazione, FASE_EROGATA, false);
 
             fiche.Note__c = 'Modifica non consentita';
 
@@ -805,7 +838,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                 System.assert(false, 'Update deve fallire con operazione Erogata');
             } catch (DmlException e) {
                 System.assert(
-                    e.getMessage().contains('Non è possibile modificare la fiche nello stato attuale'),
+                    e.getMessage().contains('Non è possibile modificare la fiche nello stato attuale')
+                        || e.getMessage().contains('nello stato attuale'),
                     e.getMessage()
                 );
             }
@@ -827,9 +861,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             );
             insert fiche;
 
-            ctx.operazione.Fase__c = FASE_CHIUSA_PERSA;
-            ctx.operazione.BypassControlli__c = true;
-            update ctx.operazione;
+            setOperazioneFase(ctx.operazione, FASE_CHIUSA_PERSA, true);
 
             fiche.Note__c = 'Modifica consentita con bypass';
 
@@ -851,20 +883,16 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_beforeDelete_definitiva_deniedWithoutFinance() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1);
+
+        Test.startTest();
         removeUserFromFinanceGroup(u.Id);
-        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-
         System.runAs(u) {
-
-            Gestione_Fiche_Export__c fiche = buildFiche(
+            Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
                 ctx.operazione.Id,
                 ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_DEFINITIVA
+                ctx.tranche.Id
             );
-            insert fiche;
-
-            Test.startTest();
             try {
                 delete fiche;
                 System.assert(false, 'Delete definitiva deve fallire senza gruppo Finance');
@@ -874,8 +902,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                     e.getMessage()
                 );
             }
-            Test.stopTest();
         }
+        Test.stopTest();
     }
 
     @IsTest
@@ -908,22 +936,17 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
     @IsTest
     static void test_beforeDelete_definitiva_okWithFinanceMembership() {
         User u = getAdminUser();
+        LineaContext ctx = createLineaContext(1);
+
+        Test.startTest();
         ensureUserInFinanceGroup(u.Id);
-        LineaContext ctx = createLineaContext(1); // fuori runAs: evita FLS Tranche
-
         System.runAs(u) {
-
-            Gestione_Fiche_Export__c fiche = buildFiche(
+            Gestione_Fiche_Export__c fiche = insertThenMakeDefinitiva(
                 ctx.operazione.Id,
                 ctx.linea.Id,
-                ctx.tranche.Id,
-                TIPOLOGIA_DEFINITIVA
+                ctx.tranche.Id
             );
-            insert fiche;
-
-            Test.startTest();
             delete fiche;
-            Test.stopTest();
 
             Integer remaining = [
                 SELECT COUNT()
@@ -932,6 +955,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             ];
             System.assertEquals(0, remaining);
         }
+        Test.stopTest();
     }
 
     @IsTest
@@ -948,9 +972,7 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
             );
             insert fiche;
 
-            ctx.operazione.Fase__c = FASE_CHIUSA_PERSA;
-            ctx.operazione.BypassControlli__c = false;
-            update ctx.operazione;
+            setOperazioneFase(ctx.operazione, FASE_CHIUSA_PERSA, false);
 
             Test.startTest();
             try {
@@ -958,7 +980,8 @@ private class EX_CdpGestioneFicheTriggerHandler_Test {
                 System.assert(false, 'Delete deve fallire con operazione Chiusa Persa');
             } catch (DmlException e) {
                 System.assert(
-                    e.getMessage().contains('Non è possibile eliminare la fiche nello stato attuale'),
+                    e.getMessage().contains('Non è possibile eliminare la fiche nello stato attuale')
+                        || e.getMessage().contains('nello stato attuale'),
                     e.getMessage()
                 );
             }

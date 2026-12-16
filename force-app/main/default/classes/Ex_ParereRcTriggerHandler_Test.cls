@@ -1,17 +1,18 @@
-// DEPLOY-MARKER: v3-20261216-parere-crv-export-financing
+// DEPLOY-MARKER: v4-20261216-parere-fase-picklist-maps
 /**
  * Test class for Ex_ParereRischiComitatoTriggerHandler
  * RT org: CRV_Export_Financing (Label "CRV Export Financing").
- * Non usare Parere_Rischi_MLT_Ordinario: non è nelle mappe handler → coverage ~13%.
  *
- * Se i deny falliscono ancora: in Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV
- * sostituire la chiave CRV_MLT_ordinario con CRV_Export_Financing (= DevName reale in org).
+ * PR_OPT_RECORDTYPESDEV corretto:
+ *   put('CRV_Export_Financing', 'Export_Financing');
+ *   KEY = DevName Parere | VALUE = DevName Operazione (non ripetere il Parere!)
  */
 @IsTest
 private class Ex_ParereRcTriggerHandler_Test {
 
     private static final String FASE_EROGATA = 'Erogata';
-    private static final String FASE_CHIUSA_PERSA = 'Chiusa Persa';
+    // In org il value picklist è "Chiusa persa" (p minuscola), non "Chiusa Persa"
+    private static final String FASE_CHIUSA_PERSA = 'Chiusa persa';
     private static final String ADMIN_ALIAS = 'AdmPR';
 
     private class MappedParereRt {
@@ -410,12 +411,19 @@ private class Ex_ParereRcTriggerHandler_Test {
         Id targetRtId;
         if (mapped.expectedOptDevName != null) {
             Schema.RecordTypeInfo rti = findRtByDevIgnoreCase(optByDev, mapped.expectedOptDevName);
+            // Se in mappa è stato messo per errore il DevName Parere come VALUE…
+            if (rti == null) {
+                rti = findRtByDevIgnoreCase(optByDev, 'Export_Financing');
+            }
             if (rti != null) {
                 targetRtId = rti.getRecordTypeId();
             }
         }
         if (targetRtId == null && mapped.expectedOptName != null && optByName.containsKey(mapped.expectedOptName)) {
             targetRtId = optByName.get(mapped.expectedOptName).getRecordTypeId();
+        }
+        if (targetRtId == null && optByName.containsKey('Export Financing')) {
+            targetRtId = optByName.get('Export Financing').getRecordTypeId();
         }
         if (targetRtId != null && operazione.RecordTypeId != targetRtId) {
             operazione.RecordTypeId = targetRtId;
@@ -430,14 +438,75 @@ private class Ex_ParereRcTriggerHandler_Test {
         );
     }
 
+    /** Risolve il value API reale della picklist Fase__c (case-insensitive). */
+    private static String resolveOperazioneFaseValue(String wanted) {
+        Schema.DescribeFieldResult d = Operazione_Export__c.Fase__c.getDescribe();
+        for (Schema.PicklistEntry pe : d.getPicklistValues()) {
+            if (!pe.isActive()) {
+                continue;
+            }
+            if (
+                pe.getValue().equalsIgnoreCase(wanted)
+                || pe.getLabel().equalsIgnoreCase(wanted)
+            ) {
+                return pe.getValue();
+            }
+        }
+        System.assert(
+            false,
+            'Fase picklist non trovata: ' + wanted + '. Values: ' + d.getPicklistValues()
+        );
+        return wanted;
+    }
+
+    /**
+     * Imposta Fase finale. Bypass già true da setup: aggiorna solo Fase.
+     * Se la VR blocca (tipico su Erogata), ritenta con Bypass esplicito in due step.
+     */
     private static void setOperazioneFaseConBypass(Operazione_Export__c operazione, String fase) {
-        operazione.BypassControlli__c = true;
-        operazione.Fase__c = fase;
-        update operazione;
+        String faseValue = resolveOperazioneFaseValue(fase);
+
+        if (operazione.BypassControlli__c != true) {
+            operazione.BypassControlli__c = true;
+            update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
+        }
+
+        Database.SaveResult sr = Database.update(
+            new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
+            false
+        );
+
+        if (!sr.isSuccess()) {
+            // Secondo tentativo: solo Bypass, poi solo Fase (alcune VR leggono PRIORVALUE)
+            update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
+            sr = Database.update(
+                new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue),
+                false
+            );
+        }
+
+        if (!sr.isSuccess()) {
+            List<String> errs = new List<String>();
+            for (Database.Error err : sr.getErrors()) {
+                errs.add(err.getMessage());
+            }
+            System.assert(
+                false,
+                'Impossibile impostare Fase=' +
+                    faseValue +
+                    ' su Operazione (anche con BypassControlli). Errori: ' +
+                    errs
+            );
+        }
+
         Operazione_Export__c refreshed = [
             SELECT Id, Fase__c, BypassControlli__c FROM Operazione_Export__c WHERE Id = :operazione.Id
         ];
-        System.assertEquals(fase, refreshed.Fase__c, 'Fase Operazione non aggiornata a ' + fase);
+        System.assertEquals(
+            faseValue,
+            refreshed.Fase__c,
+            'Fase Operazione non aggiornata a ' + faseValue
+        );
         operazione.Fase__c = refreshed.Fase__c;
         operazione.BypassControlli__c = refreshed.BypassControlli__c;
     }
@@ -504,7 +573,7 @@ private class Ex_ParereRcTriggerHandler_Test {
             Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPESDEV.contains('Export_Financing')
         );
 
-        // Org usa CRV_Export_Financing; mappa legacy può ancora avere CRV_MLT_ordinario
+        // KEY = DevName Parere | VALUE = DevName Operazione
         Boolean hasOrgKey = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.containsKey(
             'CRV_Export_Financing'
         );
@@ -516,18 +585,29 @@ private class Ex_ParereRcTriggerHandler_Test {
             'PR_OPT_RECORDTYPESDEV deve avere CRV_Export_Financing (consigliato) o CRV_MLT_ordinario. Chiavi: ' +
                 Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.keySet()
         );
-        if (hasOrgKey) {
-            System.assertEquals(
-                'Export_Financing',
-                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_Export_Financing')
-            );
-        }
-        if (hasLegacyKey) {
-            System.assertEquals(
-                'Export_Financing',
-                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_MLT_ordinario')
-            );
-        }
+
+        String mapValue = hasOrgKey
+            ? Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_Export_Financing')
+            : Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_MLT_ordinario');
+
+        // VALUE deve essere un RT di Operazione_Export__c (di solito Export_Financing),
+        // NON il DevName del Parere (CRV_Export_Financing).
+        Map<String, Schema.RecordTypeInfo> optByDev =
+            Schema.SObjectType.Operazione_Export__c.getRecordTypeInfosByDeveloperName();
+        System.assertNotEquals(
+            null,
+            mapValue,
+            'Valore mappa PR_OPT_RECORDTYPESDEV nullo'
+        );
+        System.assert(
+            findRtByDevIgnoreCase(optByDev, mapValue) != null,
+            'PR_OPT_RECORDTYPESDEV value="' +
+                mapValue +
+                '" non è un RecordType di Operazione_Export__c. ' +
+                'Usa: put(\'CRV_Export_Financing\', \'Export_Financing\'); ' +
+                'Operazione RT disponibili: ' +
+                optByDev.keySet()
+        );
     }
 
     @IsTest

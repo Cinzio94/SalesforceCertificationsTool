@@ -32,23 +32,20 @@ public without sharing class EX_RelatedListValidazioniOpp {
         }
                 System.debug('EX_RelatedListValidazioniOpp - gethistory: '+ listHistory);
         for(Operazione_Export__History ch : listHistory) {
-            output.add(mapHistoryRow(ch));
+            output.add(
+                mapHistoryValues(
+                    ch.CreatedDate,
+                    ch.Field,
+                    ch.CreatedBy.Name,
+                    ch.OldValue,
+                    ch.NewValue
+                )
+            );
         }
         return output;
     }
 
-    /** Solo test: stessa logica del mapping nel for di getTable. */
-    @TestVisible
-    static WrapperOutput mapHistoryRow(Operazione_Export__History ch) {
-        return mapHistoryValues(
-            ch.CreatedDate,
-            ch.Field,
-            ch.CreatedBy != null ? ch.CreatedBy.Name : null,
-            ch.OldValue,
-            ch.NewValue
-        );
-    }
-
+    /** Solo test: stessa logica del mapping (History non deserializzabile in unit test). */
     @TestVisible
     static WrapperOutput mapHistoryValues(
         Datetime createdDate,

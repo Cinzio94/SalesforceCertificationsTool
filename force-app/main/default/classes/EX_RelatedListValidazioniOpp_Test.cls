@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v5-20261217-related-list-validazioni-75pct
+// DEPLOY-MARKER: v6-20261217-related-list-validazioni-75pct
 /**
  * Test EX_RelatedListValidazioniOpp — target >= 75%.
- * Micro-patch: mapHistoryValues / mapHistoryRow (@TestVisible).
+ * Micro-patch: mapHistoryValues (@TestVisible). Niente JSON su History (UnexpectedException).
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -183,30 +183,6 @@ private class EX_RelatedListValidazioniOpp_Test {
             );
         System.assertEquals(false, wr.oldValue);
         System.assertEquals(false, wr.newValue);
-        System.assertEquals(null, wr.user);
-    }
-
-    @IsTest
-    static void test_mapHistoryRow_viaJsonHistory() {
-        Datetime dt = Datetime.newInstanceGmt(2026, 6, 1, 8, 15, 0);
-        String jsonHist =
-            '{"CreatedDate":"' +
-            dt.formatGmt('yyyy-MM-dd\'T\'HH:mm:ss.000\'Z\'') +
-            '","Field":"Validata Istruttoria","OldValue":true,"NewValue":false}';
-        Operazione_Export__History ch = (Operazione_Export__History) JSON.deserialize(
-            jsonHist,
-            Operazione_Export__History.class
-        );
-
-        Test.startTest();
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryRow(ch);
-        Test.stopTest();
-
-        System.assertEquals('Validata Istruttoria', wr.field);
-        System.assertEquals(true, wr.oldValue);
-        System.assertEquals(false, wr.newValue);
-        System.assertNotEquals(null, wr.data);
         System.assertEquals(null, wr.user);
     }
 

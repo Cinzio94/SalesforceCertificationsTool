@@ -1,8 +1,9 @@
-// DEPLOY-MARKER: v1-20261217-opexport-75pct
+// DEPLOY-MARKER: v2-20261217-opexport-soql-detach
 /**
  * Test CDP_OperazioneExportTriggerHandler — target >= 75%.
  * Setup allineato a EXP_SetVariazioneGalileoTest / Gestione Fiche.
  * addOptCustError è no-op in test: si coprono i branch chiamando i metodi pubblici.
+ * cloneOp/getOperazione: JSON detach evita SObjectException su campi non in SOQL.
  */
 @IsTest
 private class CDP_OperazioneExportTriggerHandler_Test {
@@ -274,7 +275,7 @@ private class CDP_OperazioneExportTriggerHandler_Test {
         oppTest.Almeno_un_pool__c = true;
         oppTest.Esportatore_italiano_1__c = accountId;
         oppTest.Ingaggio_CC_per_Valutazione_Tecnica__c = false;
-        oppTest.Importo_finanziamento_CDP__c = 5000000;
+        // Importo_finanziamento_CDP__c: non assegnare in insert (formula / non writable)
         oppTest.Esposizione_complessiva_controparte__c = 5000000;
         oppTest.Rilevanza_settore_operazione__c = '30.12 Costruzione di imbarcazioni da diporto e sportive';
         return oppTest;
@@ -284,8 +285,16 @@ private class CDP_OperazioneExportTriggerHandler_Test {
         return [SELECT Id, isSuperUser__c FROM User WHERE Alias = :ADMIN_ALIAS LIMIT 1];
     }
 
+    /** Distacca il record dal tracking SOQL: campi non interrogati → null, senza SObjectException. */
+    private static Operazione_Export__c detach(Operazione_Export__c src) {
+        return (Operazione_Export__c) JSON.deserialize(
+            JSON.serialize(src),
+            Operazione_Export__c.class
+        );
+    }
+
     private static Operazione_Export__c getOperazione() {
-        return [
+        Operazione_Export__c row = [
             SELECT
                 Id, Account__c, Fase__c, BypassControlli__c, EX_SkipforVariazione__c,
                 Tipologia_Pricing__c, Validazione_CFO__c, Validata_Istruttoria__c,
@@ -293,12 +302,40 @@ private class CDP_OperazioneExportTriggerHandler_Test {
                 Strutture_ingaggiate_Istruttoria__c, Strutture_ingaggiate_Post__c,
                 Ingaggio_CC_per_Valutazione_Tecnica__c, Rilevanza_settore_operazione__c,
                 Rilevanza_settore_Controparte__c, Linee_Guida_Compilate__c,
-                Linee_Guida_Strategica_di_riferimento_1__c, Priorit_Strategica1__c,
-                Area_di_focus_1__c, Destinazione_geo_preval_dell_investime1__c, KPI_1__c,
+                Linee_Guida_Strategica_di_riferimento_1__c,
+                Linee_Guida_Strategica_di_riferimento2__c,
+                Linee_Guida_Strategica_di_riferimento3__c,
+                Linee_Guida_Strategica_di_riferimento4__c,
+                Linee_Guida_Strategica_di_riferimento5__c,
+                Priorit_Strategica1__c, Priorit_Strategica2__c, Priorit_Strategica3__c,
+                Priorit_Strategica4__c, Priorit_Strategica5__c,
+                Area_di_focus_1__c, Area_di_focus2__c, Area_di_focus3__c,
+                Area_di_focus4__c, Area_di_focus5__c,
+                Destinazione_geo_preval_dell_investime1__c,
+                Destinazione_geografica_investimento2__c,
+                Destinazione_geografica_investimento3__c,
+                Destinazione_geografica_investimento4__c,
+                Destinazione_geografica_investimento5__c,
+                KPI_1__c, KPI_2__c, KPI_3__c, KPI_4__c, KPI_5__c,
                 Adozione_Modello_231__c, Verificato_Scopo_e_Temi_statutari__c,
                 No_conflitti_di_Interesse__c,
                 Esportatore_italiano_1__c, Esportatore_italiano_2__c,
                 Validazione_Classificazione_Strategica__c, Operazione_speciale__c,
+                Sezioni_Operazioni_Speciali_completate__c, Caratteristica_di_rischio__c,
+                Settore_prevalente_di_controparte_1__c, Settore_prevalente_di_controparte_2__c,
+                Settore_prevalente_di_controparte_3__c,
+                Attivit_relativa_al_progetto_1__c, Attivit_relativa_al_progetto_2__c,
+                Attivit_relativa_al_progetto_3__c,
+                Area_di_Focus_del_progetto_1__c, Area_di_Focus_del_progetto_2__c,
+                Area_di_Focus_del_progetto_3__c,
+                Esempi_di_ATECO_1__c, Esempi_di_ATECO_2__c, Esempi_di_ATECO_3__c,
+                Durata_asset_finanziati_5_anni__c, Settori_Progetti_eleggibili__c,
+                Presenza_indicatore_fisico_di_risultato__c,
+                Ambito_1__c, Ambito_2__c, Ambito_3__c,
+                Sotto_ambito_1__c, Sotto_ambito_2__c, Sotto_ambito_3__c,
+                Ipotesi_leva_abilitante_1__c, Ipotesi_leva_abilitante_2__c,
+                Ipotesi_leva_abilitante_3__c,
+                Tipologia_controparte_ai_fini_InvestEU__c,
                 Pre_screening_creditizio_Stato__c, Pre_screening_reputazionale_Stato__c,
                 Pre_screening_ESG_Stato__c, Pre_screening_decarbonizzazione_Stato__c,
                 Motivazione_esenzione_creditizio__c, Motivazione_esenzione_reputazionale__c,
@@ -309,12 +346,14 @@ private class CDP_OperazioneExportTriggerHandler_Test {
                 Validazione_Business_Coverage__c, Validazione_Fiscale__c,
                 Validazione_Compliance__c, Validazione_Competence_Center__c,
                 Validazione_CLO__c, Validazione_CRO__c, Validazione_CFO_post__c,
-                Validazione_Business_Coverage_Post__c, Data_comitato_prevista__c,
+                Validazione_Business_Coverage_Post__c, Validazione_Fiscale_post__c,
+                Validazione_Prodotto__c, Data_comitato_prevista__c,
                 Tipologia_Valutazione_Rischi__c, Competence_Center_di_riferimento__c,
-                Rilevanza_ai_fini_MAR__c, Name, Product__c
+                Rilevanza_ai_fini_MAR__c, Name, Product__c, Linee__c
             FROM Operazione_Export__c
             LIMIT 1
         ];
+        return detach(row);
     }
 
     private static Scheda_Istruttoria_Export__c getScheda() {
@@ -330,8 +369,11 @@ private class CDP_OperazioneExportTriggerHandler_Test {
     }
 
     private static Operazione_Export__c cloneOp(Operazione_Export__c src) {
-        Operazione_Export__c c = src.clone(true, true, false, false);
-        c.Id = src.Id;
+        // JSON detach: si possono leggere/settare anche campi non presenti nel SOQL originale
+        Operazione_Export__c c = detach(src);
+        if (c.Id == null && src.Id != null) {
+            c.Id = src.Id;
+        }
         return c;
     }
 
@@ -783,13 +825,14 @@ private class CDP_OperazioneExportTriggerHandler_Test {
             oldPre.Fase__c = 'Pre-istruttoria';
             Operazione_Export__c newIstr = cloneOp(op);
             newIstr.Fase__c = 'Istruttoria';
-            newIstr.Linee__c = 0;
+            // Linee__c spesso formula: usare put su record detachato
+            newIstr.put('Linee__c', 0);
             CDP_OperazioneExportTriggerHandler.checkIstruttoria(
                 new List<Operazione_Export__c>{ newIstr }, oldMapOf(oldPre)
             );
 
             // Linee >= 1 → query linee/tranche
-            newIstr.Linee__c = 1;
+            newIstr.put('Linee__c', 1);
             CDP_OperazioneExportTriggerHandler.checkIstruttoria(
                 new List<Operazione_Export__c>{ newIstr }, oldMapOf(oldPre)
             );
@@ -913,7 +956,7 @@ private class CDP_OperazioneExportTriggerHandler_Test {
             newOp.Macro_finalit_dell_operazione__c = 'Progetto specifico';
             newOp.Rilevanza_settore_operazione__c = null;
             newOp.Garanzia__c = 'Minibond';
-            newOp.Importo_finanziamento_CDP__c = 20000000;
+            // Importo_finanziamento_CDP__c non assegnabile: lasciare valore da query
 
             CDP_OperazioneExportTriggerHandler.controlliLavorazioneExport(
                 new List<Operazione_Export__c>{ newOp },
@@ -1033,14 +1076,14 @@ private class CDP_OperazioneExportTriggerHandler_Test {
             System.assertNotEquals(null, policy);
 
             Operazione_Export__c crvOp = cloneOp(op);
-            crvOp.Importo_finanziamento_CDP__c = 40000000;
+            // CRV true via Gestione Separata / altri criteri (Importo_finanziamento_CDP non writable)
             crvOp.Garanzia__c = 'Nessuna';
             crvOp.Impresa_Partecipata_CDP__c = 'NO';
+            crvOp.Gestione_di_riferimento__c = 'Gestione Separata';
             Boolean isCrv = CDP_OperazioneExportTriggerHandler.calcoloCrvPost(crvOp, scheda, acc);
             System.assertEquals(true, isCrv);
 
             Operazione_Export__c crvSmall = cloneOp(op);
-            crvSmall.Importo_finanziamento_CDP__c = 1000000;
             crvSmall.Esposizione_complessiva_controparte__c = 1000000;
             crvSmall.Garanzia__c = 'Nessuna';
             crvSmall.Impresa_Partecipata_CDP__c = 'NO';
@@ -1115,7 +1158,7 @@ private class CDP_OperazioneExportTriggerHandler_Test {
             Operazione_Export__c new2 = cloneOp(op);
             new2.Fase__c = 'Istruttoria';
             new2.EX_SkipforVariazione__c = false;
-            new2.Linee__c = 1;
+            new2.put('Linee__c', 1);
             try {
                 CDP_OperazioneExportTriggerHandler.handleBeforeUpdate(
                     new List<Operazione_Export__c>{ new2 }, oldMapOf(old2)

@@ -13,11 +13,10 @@ global with sharing class EXP_CallbackFascicolazioneManager {
         RestRequest request = RestContext.request;
         List<String> URIParameters = request.requestURI.split('/');
 
-        // Match solo sul context in URI[5] (evita match spurii su '' / export / services)
-        String contextFasc =
-            URIParameters.size() > 5 ? URIParameters[5] : null;
-
-        List<Matrice_fascicolazione_callback__mdt> matriceFascicolazione = new List<Matrice_fascicolazione_callback__mdt>();
+        // Solo URI[5] = context fascicolazione (evita match su '' / export / services)
+        String contextFasc = URIParameters.size() > 5 ? URIParameters[5] : null;
+        List<Matrice_fascicolazione_callback__mdt> matriceFascicolazione =
+            new List<Matrice_fascicolazione_callback__mdt>();
         if (String.isNotBlank(contextFasc)) {
             matriceFascicolazione = [
                 SELECT Id, Context_DMC__c, Context_Fascicolazione__c
@@ -77,6 +76,7 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                                     WHERE Id = :bk
                                     LIMIT 1
                                 ];
+                                Boolean flag = false;
 
                                 try {
                                     documentManager = [
@@ -91,12 +91,79 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                                         WHERE Id = :bk
                                     ];
                                     codiceTemplate = documentManager.Codifica_Documentale__c;
-                                    applyEsitiToDocument(documentManager, docResp);
+
+                                    if (docResp.Esiti.registrazione != null) {
+                                        documentManager.DOC_dmpSchedaId__c = docResp.esiti.registrazione.dmpSchedaID;
+                                        // Error:null non deve fallire: serve Message valorizzato
+                                        if (
+                                            docResp.Esiti.registrazione.Error != null &&
+                                            String.isNotBlank(docResp.Esiti.registrazione.Error.Message)
+                                        ) {
+                                            documentManager.Fascicolato__c = false;
+                                            documentManager.Stato__c = 'Errore Fascicolazione';
+                                            documentManager.Causale_Errore__c = docResp.Esiti.registrazione.Error.Message;
+                                        } else {
+                                            documentManager.Stato__c = 'Fascicolato';
+                                            documentManager.Causale_Errore__c = '';
+                                            documentManager.Fascicolato__c = true;
+                                            documentManager.NumeroRegistrazioneAnnuo__c =
+                                                docResp.Esiti.registrazione.numeroRegistrazioneAnnuo;
+                                        }
+                                        flag = true;
+                                    }
+
+                                    if (docResp.Esiti.Fascicolazione != null) {
+                                        if (
+                                            docResp.Esiti.Fascicolazione.Error != null &&
+                                            String.isNotBlank(docResp.Esiti.Fascicolazione.Error.Message)
+                                        ) {
+                                            documentManager.Fascicolato__c = false;
+                                            documentManager.Stato__c = 'Errore Fascicolazione';
+                                            documentManager.Causale_Errore__c =
+                                                docResp.Esiti.Fascicolazione.Error.Message;
+                                        } else {
+                                            documentManager.Stato__c = 'Fascicolato';
+                                            documentManager.Causale_Errore__c = '';
+                                            documentManager.Fascicolato__c = true;
+                                            if (docResp.Esiti.registrazione != null) {
+                                                documentManager.NumeroRegistrazioneAnnuo__c =
+                                                    docResp.Esiti.registrazione.numeroRegistrazioneAnnuo;
+                                            }
+                                        }
+                                        flag = true;
+                                    }
+
+                                    if (!flag) {
+                                        documentManager.Fascicolato__c = false;
+                                        documentManager.Stato__c = 'Errore Fascicolazione';
+                                        documentManager.Causale_Errore__c =
+                                            'Nessun esito presente nella callback della fascicolazione';
+                                    }
+
                                     update documentManager;
                                 } catch (Exception e) {
                                     if (documentManagertmp != null) {
                                         documentManagertmp.Stato__c = 'Errore Fascicolazione';
-                                        documentManagertmp.Causale_Errore__c = resolveCausaleFromEsiti(docResp);
+                                        String causale = 'Errore non specificato';
+                                        try {
+                                            if (
+                                                docResp.Esiti != null &&
+                                                docResp.Esiti.registrazione != null &&
+                                                docResp.Esiti.registrazione.Error != null &&
+                                                String.isNotBlank(docResp.Esiti.registrazione.Error.Message)
+                                            ) {
+                                                causale = docResp.Esiti.registrazione.Error.Message;
+                                            } else if (
+                                                docResp.Esiti != null &&
+                                                docResp.Esiti.Fascicolazione != null &&
+                                                docResp.Esiti.Fascicolazione.Error != null &&
+                                                String.isNotBlank(docResp.Esiti.Fascicolazione.Error.Message)
+                                            ) {
+                                                causale = docResp.Esiti.Fascicolazione.Error.Message;
+                                            }
+                                        } catch (Exception ignore) {
+                                        }
+                                        documentManagertmp.Causale_Errore__c = causale;
                                         update documentManagertmp;
                                     }
                                     if (documentManager == null) {
@@ -106,16 +173,91 @@ global with sharing class EXP_CallbackFascicolazioneManager {
 
                                 if (documentManager != null && documentManager.Stato__c == 'Fascicolato') {
                                     try {
-                                        propagateFascicolazioneToRelated(
-                                            documentManagertmp,
-                                            documentManager,
-                                            codiceTemplate,
-                                            matriceFascicolazione.get(0).Context_DMC__c
-                                        );
+                                        Document_Manager_Configuration__mdt docManagerConfiguration = [
+                                            SELECT Id, MatrixCodeParent__c, MatrixCode__c
+                                            FROM Document_Manager_Configuration__mdt
+                                            WHERE
+                                                MatrixCode__c = :codiceTemplate
+                                                AND Context__c = :matriceFascicolazione.get(0).Context_DMC__c
+                                            LIMIT 1
+                                        ];
+
+                                        List<Document_Manager_Configuration__mdt> dcmFigli =
+                                            new List<Document_Manager_Configuration__mdt>();
+                                        if (String.isBlank(docManagerConfiguration.MatrixCodeParent__c)) {
+                                            dcmFigli.addAll([
+                                                SELECT Id, MatrixCodeParent__c, MatrixCode__c
+                                                FROM Document_Manager_Configuration__mdt
+                                                WHERE
+                                                    MatrixCodeParent__c = :docManagerConfiguration.MatrixCode__c
+                                                    AND Context__c = :matriceFascicolazione.get(0).Context_DMC__c
+                                            ]);
+                                            dcmFigli.add(docManagerConfiguration);
+                                        } else {
+                                            dcmFigli.addAll([
+                                                SELECT Id, MatrixCodeParent__c, MatrixCode__c
+                                                FROM Document_Manager_Configuration__mdt
+                                                WHERE
+                                                    MatrixCodeParent__c = :docManagerConfiguration.MatrixCodeParent__c
+                                                    AND Context__c = :matriceFascicolazione.get(0).Context_DMC__c
+                                            ]);
+                                            dcmFigli.add([
+                                                SELECT Id, MatrixCodeParent__c, MatrixCode__c
+                                                FROM Document_Manager_Configuration__mdt
+                                                WHERE
+                                                    MatrixCode__c = :docManagerConfiguration.MatrixCodeParent__c
+                                                    AND Context__c = :matriceFascicolazione.get(0).Context_DMC__c
+                                            ]);
+                                        }
+
+                                        if (!dcmFigli.isEmpty()) {
+                                            List<String> listaCodiciTemplate = new List<String>();
+                                            for (Document_Manager_Configuration__mdt d : dcmFigli) {
+                                                if (d.MatrixCode__c != codiceTemplate) {
+                                                    listaCodiciTemplate.add(d.MatrixCode__c);
+                                                }
+                                            }
+
+                                            if (!listaCodiciTemplate.isEmpty()) {
+                                                List<Document_Manager__c> dmFigliProt = [
+                                                    SELECT
+                                                        Id,
+                                                        Codifica_Documentale__c,
+                                                        Oggetto_Relazionato__c,
+                                                        Stato__c
+                                                    FROM Document_Manager__c
+                                                    WHERE
+                                                        Oggetto_Relazionato__c = :documentManagertmp.Oggetto_Relazionato__c
+                                                        AND Codifica_Documentale__c IN :listaCodiciTemplate
+                                                        AND (
+                                                            Stato__c = 'In attesa Fascicolazione'
+                                                            OR Stato__c = 'In attesa Fascicolazione - Interlocutoria'
+                                                        )
+                                                ];
+                                                if (!dmFigliProt.isEmpty()) {
+                                                    List<Document_Manager__c> docDaAggiornare =
+                                                        new List<Document_Manager__c>();
+                                                    for (Document_Manager__c dm : dmFigliProt) {
+                                                        if (
+                                                            dm.Stato__c == 'In attesa Fascicolazione' ||
+                                                            dm.Stato__c ==
+                                                                'In attesa Fascicolazione - Interlocutoria'
+                                                        ) {
+                                                            dm.Stato__c = 'Fascicolato';
+                                                            dm.NumeroRegistrazioneAnnuo__c =
+                                                                documentManager.NumeroRegistrazioneAnnuo__c;
+                                                            docDaAggiornare.add(dm);
+                                                        }
+                                                    }
+                                                    if (!docDaAggiornare.isEmpty()) {
+                                                        update docDaAggiornare;
+                                                    }
+                                                }
+                                            }
+                                        }
                                     } catch (Exception e) {
                                         System.debug(
-                                            'Errore durante aggiornamento stati fascicolazione. ' +
-                                            e.getMessage()
+                                            'Errore durante aggiornamento stati fascicolazione. ' + e.getMessage()
                                         );
                                     }
                                 }
@@ -126,7 +268,8 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                             }
                         } catch (Exception e) {
                             cod = '400';
-                            message = 'exception during the process of the request, possible no match for the bk';
+                            message =
+                                'exception during the process of the request, possible no match for the bk';
                             description = e.getMessage();
                         }
                     }
@@ -171,199 +314,16 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                 resp.cod = '400';
                 resp.message = '';
                 resp.description = 'EXCEPTION IS TROWN generic';
-                writeResponse(resp);
+                if (RestContext.response != null) {
+                    RestContext.response.addHeader('Content-Type', 'application/json');
+                    RestContext.response.responseBody = Blob.valueOf(JSON.serialize(resp));
+                }
             }
         }
-        writeResponse(resp);
-    }
 
-    /** Scrive sempre la response se RestContext.response è valorizzato (anche in test). */
-    @TestVisible
-    private static void writeResponse(ResponseFascicolazioneW resp) {
         if (RestContext.response != null) {
             RestContext.response.addHeader('Content-Type', 'application/json');
             RestContext.response.responseBody = Blob.valueOf(JSON.serialize(resp));
-        }
-    }
-
-    /**
-     * Applica esiti registrazione/fascicolazione sul Document_Manager.
-     * Error conta solo se Message non blank (JSON "Error":null non deve fallire).
-     */
-    @TestVisible
-    private static void applyEsitiToDocument(Document_Manager__c documentManager, DocumentResponse docResp) {
-        Boolean flag = false;
-
-        if (docResp.Esiti.registrazione != null) {
-            documentManager.DOC_dmpSchedaId__c = docResp.esiti.registrazione.dmpSchedaID;
-            if (hasErrorMessage(docResp.Esiti.registrazione.Error)) {
-                documentManager.Fascicolato__c = false;
-                documentManager.Stato__c = 'Errore Fascicolazione';
-                documentManager.Causale_Errore__c = docResp.Esiti.registrazione.Error.Message;
-            } else {
-                documentManager.Stato__c = 'Fascicolato';
-                documentManager.Causale_Errore__c = '';
-                documentManager.Fascicolato__c = true;
-                documentManager.NumeroRegistrazioneAnnuo__c = docResp.Esiti.registrazione.numeroRegistrazioneAnnuo;
-            }
-            flag = true;
-        }
-
-        if (docResp.Esiti.Fascicolazione != null) {
-            if (hasErrorMessage(docResp.Esiti.Fascicolazione.Error)) {
-                documentManager.Fascicolato__c = false;
-                documentManager.Stato__c = 'Errore Fascicolazione';
-                documentManager.Causale_Errore__c = docResp.Esiti.Fascicolazione.Error.Message;
-            } else {
-                documentManager.Stato__c = 'Fascicolato';
-                documentManager.Causale_Errore__c = '';
-                documentManager.Fascicolato__c = true;
-                if (docResp.Esiti.registrazione != null) {
-                    documentManager.NumeroRegistrazioneAnnuo__c = docResp.Esiti.registrazione.numeroRegistrazioneAnnuo;
-                }
-            }
-            flag = true;
-        }
-
-        if (!flag) {
-            documentManager.Fascicolato__c = false;
-            documentManager.Stato__c = 'Errore Fascicolazione';
-            documentManager.Causale_Errore__c =
-                'Nessun esito presente nella callback della fascicolazione';
-        }
-    }
-
-    @TestVisible
-    private static Boolean hasErrorMessage(Object errorObj) {
-        if (errorObj == null) {
-            return false;
-        }
-        String asJson = JSON.serialize(errorObj);
-        if (String.isBlank(asJson) || asJson == 'null' || asJson == '{}') {
-            return false;
-        }
-        Map<String, Object> m = (Map<String, Object>) JSON.deserializeUntyped(asJson);
-        Object messageVal = m.get('Message');
-        if (messageVal == null) {
-            messageVal = m.get('message');
-        }
-        return messageVal != null && String.isNotBlank(String.valueOf(messageVal));
-    }
-
-    @TestVisible
-    private static String resolveCausaleFromEsiti(DocumentResponse docResp) {
-        String causale = 'Errore non specificato';
-        try {
-            if (
-                docResp.Esiti != null &&
-                docResp.Esiti.registrazione != null &&
-                hasErrorMessage(docResp.Esiti.registrazione.Error)
-            ) {
-                causale = docResp.Esiti.registrazione.Error.Message;
-            } else if (
-                docResp.Esiti != null &&
-                docResp.Esiti.Fascicolazione != null &&
-                hasErrorMessage(docResp.Esiti.Fascicolazione.Error)
-            ) {
-                causale = docResp.Esiti.Fascicolazione.Error.Message;
-            }
-        } catch (Exception ignore) {
-        }
-        return causale;
-    }
-
-    @TestVisible
-    private static void propagateFascicolazioneToRelated(
-        Document_Manager__c documentManagertmp,
-        Document_Manager__c documentManager,
-        String codiceTemplate,
-        String contextDmc
-    ) {
-        Document_Manager_Configuration__mdt docManagerConfiguration = [
-            SELECT Id, MatrixCodeParent__c, MatrixCode__c
-            FROM Document_Manager_Configuration__mdt
-            WHERE MatrixCode__c = :codiceTemplate AND Context__c = :contextDmc
-            LIMIT 1
-        ];
-
-        List<Document_Manager_Configuration__mdt> dcmFigli = new List<Document_Manager_Configuration__mdt>();
-        if (String.isBlank(docManagerConfiguration.MatrixCodeParent__c)) {
-            dcmFigli.addAll([
-                SELECT Id, MatrixCodeParent__c, MatrixCode__c
-                FROM Document_Manager_Configuration__mdt
-                WHERE
-                    MatrixCodeParent__c = :docManagerConfiguration.MatrixCode__c
-                    AND Context__c = :contextDmc
-            ]);
-            dcmFigli.add(docManagerConfiguration);
-        } else {
-            dcmFigli.addAll([
-                SELECT Id, MatrixCodeParent__c, MatrixCode__c
-                FROM Document_Manager_Configuration__mdt
-                WHERE
-                    MatrixCodeParent__c = :docManagerConfiguration.MatrixCodeParent__c
-                    AND Context__c = :contextDmc
-            ]);
-            dcmFigli.add([
-                SELECT Id, MatrixCodeParent__c, MatrixCode__c
-                FROM Document_Manager_Configuration__mdt
-                WHERE
-                    MatrixCode__c = :docManagerConfiguration.MatrixCodeParent__c
-                    AND Context__c = :contextDmc
-            ]);
-        }
-
-        if (dcmFigli.isEmpty()) {
-            return;
-        }
-
-        List<String> listaCodiciTemplate = new List<String>();
-        for (Document_Manager_Configuration__mdt d : dcmFigli) {
-            if (d.MatrixCode__c != codiceTemplate) {
-                listaCodiciTemplate.add(d.MatrixCode__c);
-            }
-        }
-
-        if (listaCodiciTemplate.isEmpty()) {
-            return;
-        }
-
-        List<Document_Manager__c> dmFigliProt = [
-            SELECT
-                Id,
-                CreatedDate,
-                Identificativo_documento__c,
-                Codifica_Documentale__c,
-                Oggetto_Relazionato__c,
-                UID__c,
-                Stato__c
-            FROM Document_Manager__c
-            WHERE
-                Oggetto_Relazionato__c = :documentManagertmp.Oggetto_Relazionato__c
-                AND Codifica_Documentale__c IN :listaCodiciTemplate
-                AND (
-                    Stato__c = 'In attesa Fascicolazione'
-                    OR Stato__c = 'In attesa Fascicolazione - Interlocutoria'
-                )
-        ];
-
-        if (dmFigliProt.isEmpty()) {
-            return;
-        }
-
-        List<Document_Manager__c> docDaAggiornare = new List<Document_Manager__c>();
-        for (Document_Manager__c dm : dmFigliProt) {
-            if (
-                dm.Stato__c == 'In attesa Fascicolazione' ||
-                dm.Stato__c == 'In attesa Fascicolazione - Interlocutoria'
-            ) {
-                dm.Stato__c = 'Fascicolato';
-                dm.NumeroRegistrazioneAnnuo__c = documentManager.NumeroRegistrazioneAnnuo__c;
-                docDaAggiornare.add(dm);
-            }
-        }
-        if (!docDaAggiornare.isEmpty()) {
-            update docDaAggiornare;
         }
     }
 

@@ -10,6 +10,9 @@ global with sharing class EXP_CallbackFascicolazioneManager {
     /** Solo test: forza il catch interno dopo il load del Document_Manager. */
     @TestVisible
     private static Boolean SIMULATE_INNER_EXCEPTION = false;
+    /** Solo test: eccezione dopo tmp, prima del secondo query → documentManager == null. */
+    @TestVisible
+    private static Boolean SIMULATE_AFTER_TMP_LOAD = false;
 
     @HttpPut
     global static void callbackFascicolazione() {
@@ -111,6 +114,9 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                                 Boolean flag = false;
 
                                 try {
+                                    if (SIMULATE_AFTER_TMP_LOAD) {
+                                        throw new CalloutException('SIMULATE_AFTER_TMP_LOAD');
+                                    }
                                     documentManager = [
                                         SELECT
                                             Nome_Documento__c,

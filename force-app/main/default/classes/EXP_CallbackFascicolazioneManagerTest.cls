@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v8-20261217-callback-fasc-76pct
+// DEPLOY-MARKER: v9-20261217-callback-fasc-76pct
 /**
  * Test EXP_CallbackFascicolazioneManager — target ~75-80%.
- * v8: catch interno (SIMULATE_INNER_EXCEPTION) + 404 reale (no match su '').
+ * v9: documentManager==null + Fascicolazione OK con registrazione.
  */
 @IsTest
 private class EXP_CallbackFascicolazioneManagerTest {
@@ -851,6 +851,95 @@ private class EXP_CallbackFascicolazioneManagerTest {
             System.assertNotEquals(null, RestContext.response.responseBody);
             System.assert(
                 RestContext.response.responseBody.toString().contains('unexpected empty field')
+            );
+        }
+    }
+
+    @IsTest
+    static void test_innerCatch_documentManagerNull() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            EXP_CallbackFascicolazioneManager.SIMULATE_AFTER_TMP_LOAD = true;
+            try {
+                setupRest(
+                    mat.Context_Fascicolazione__c,
+                    dm.Id,
+                    'gidTmpNull',
+                    jsonRegistrazioneError('causale tmp null'),
+                    false
+                );
+                Test.startTest();
+                EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+                Test.stopTest();
+            } finally {
+                EXP_CallbackFascicolazioneManager.SIMULATE_AFTER_TMP_LOAD = false;
+            }
+            Document_Manager__c r = [
+                SELECT Stato__c, Causale_Errore__c FROM Document_Manager__c WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Errore Fascicolazione', r.Stato__c);
+            System.assert(
+                r.Causale_Errore__c != null && r.Causale_Errore__c.contains('causale tmp null'),
+                r.Causale_Errore__c
+            );
+        }
+    }
+
+    @IsTest
+    static void test_fascicolazioneOk_withRegistrazioneNum() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            String body =
+                '{"esiti":{"registrazione":{"dmpSchedaID":"DMP-BOTH","numeroRegistrazioneAnnuo":"2026/BOTH","Error":null},' +
+                '"Fascicolazione":{"Error":null}}}';
+            setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidBoth', body, false);
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            Document_Manager__c r = [
+                SELECT Stato__c, Fascicolato__c, NumeroRegistrazioneAnnuo__c, DOC_dmpSchedaId__c
+                FROM Document_Manager__c
+                WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Fascicolato', r.Stato__c);
+            System.assertEquals(true, r.Fascicolato__c);
+            System.assertEquals('2026/BOTH', r.NumeroRegistrazioneAnnuo__c);
+            System.assertEquals('DMP-BOTH', r.DOC_dmpSchedaId__c);
+        }
+    }
+
+    @IsTest
+    static void test_fascicolazioneError_blankMessage_isSuccess() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            String body =
+                '{"esiti":{"registrazione":null,"Fascicolazione":{"Error":{"Message":""}}}}';
+            setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidFascBlank', body, false);
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            System.assertEquals(
+                'Fascicolato',
+                [SELECT Stato__c FROM Document_Manager__c WHERE Id = :dm.Id].Stato__c
             );
         }
     }

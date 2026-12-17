@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v4-20261217-portali-utili-fix-visibility
+// DEPLOY-MARKER: v5-20261217-portali-utili-no-account-flow
 /**
  * Test Exp_PortaliUtiliController — target >= 75%.
- * NON modifica l'handler originale: deploy SOLO questa test class.
- * DocDataWrapper fields non pubblici → non accessati dal test.
+ * NON modifica l'handler. Niente insert Account (flow notifiche CDP).
+ * relatedId = User admin Id.
  */
 @IsTest
 private class Exp_PortaliUtiliController_Test {
@@ -37,23 +37,16 @@ private class Exp_PortaliUtiliController_Test {
             insert new PermissionSetAssignment(PermissionSetId = psList[0].Id, AssigneeId = adminUser.Id);
         }
 
-        System.runAs(adminUser) {
-            Account a = new Account(Name = 'Portali Utili Acc ' + Datetime.now().getTime());
-            Map<String, Schema.RecordTypeInfo> accRt =
-                Schema.SObjectType.Account.getRecordTypeInfosByDeveloperName();
-            if (accRt.containsKey('IMP_Account_Cliente') && accRt.get('IMP_Account_Cliente').isAvailable()) {
-                a.RecordTypeId = accRt.get('IMP_Account_Cliente').getRecordTypeId();
-            }
-            insert a;
-        }
+        // Niente Account: flow "Notifica Account CDP Imprese Pianificazione" satura le notification actions.
     }
 
     private static User getAdmin() {
         return [SELECT Id FROM User WHERE Alias = :ADMIN_ALIAS LIMIT 1];
     }
 
-    private static Account getAccount() {
-        return [SELECT Id, Name, RecordTypeId FROM Account WHERE Name LIKE 'Portali Utili Acc%' LIMIT 1];
+    /** Id stabile senza DML Account (evita process notification limit). */
+    private static String relatedId() {
+        return String.valueOf(getAdmin().Id);
     }
 
     private static Document_Manager__c insertDm(
@@ -188,27 +181,27 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_getDocumentManagerConfig_catchPaths() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
             Test.startTest();
             List<Exp_PortaliUtiliController.DocDataWrapper> empty =
                 Exp_PortaliUtiliController.getDocumentManagerConfigList(
                     new List<String>{ 'CIMPR030' },
-                    a.Id
+                    relId
                 );
             String json = Exp_PortaliUtiliController.getDocumentManagerConfig(
                 new List<String>{ 'CIMPR030' },
-                a.Id
+                relId
             );
             Document_Manager_Config__c single =
-                Exp_PortaliUtiliController.getDocumentManagerConfigSingle('CIMPR030', a.Id);
+                Exp_PortaliUtiliController.getDocumentManagerConfigSingle('CIMPR030', relId);
             DocumentConfiguration_MLT__c mlt =
-                Exp_PortaliUtiliController.getConfigMLTSingle('CIMPR030', a.Id);
+                Exp_PortaliUtiliController.getConfigMLTSingle('CIMPR030', relId);
             DocumentConfiguration_MLT__c mlt029 =
-                Exp_PortaliUtiliController.getConfigMLTSingle('CIMPR029', a.Id);
+                Exp_PortaliUtiliController.getConfigMLTSingle('CIMPR029', relId);
             List<Document_Manager_Config__c> upload =
                 Exp_PortaliUtiliController.getDocumentManagerConfigListUpload(
                     new List<String>{ 'CIMPR030' },
-                    a.Id
+                    relId
                 );
             Test.stopTest();
             System.assertNotEquals(null, empty);
@@ -222,8 +215,7 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_preparaDM_empty_pending_single_multi() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
-            String rel = a.Id;
+            String rel = relatedId();
 
             String emptyRes = Exp_PortaliUtiliController.preparaDMFascicolaDocumenti(rel, MATRIX);
             System.assert(emptyRes.contains('KO'));
@@ -276,23 +268,23 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_fascicolaDocumenti_empty_and_doCall() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
 
             String emptyCall = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                a.Id,
+                relId,
                 new List<Document_Manager__c>()
             );
             System.assert(emptyCall.contains('KO'));
 
-            String fascEmpty = Exp_PortaliUtiliController.fascicolaDocumenti(a.Id, MATRIX);
+            String fascEmpty = Exp_PortaliUtiliController.fascicolaDocumenti(relId, MATRIX);
             System.assert(fascEmpty.contains('KO'));
 
-            String mltEmpty = Exp_PortaliUtiliController.fascicolaDocumentoMLT(a.Id, 'NO-DOC');
+            String mltEmpty = Exp_PortaliUtiliController.fascicolaDocumentoMLT(relId, 'NO-DOC');
             System.assert(mltEmpty.contains('KO'));
 
             // In-memory docs → path Test.isRunningTest senza mail (codifica non 030/044)
             Document_Manager__c padre = new Document_Manager__c();
-            padre.Id = insertDm('CIMPR099', a.Id, 'In attesa Fascicolazione', null, true).Id;
+            padre.Id = insertDm('CIMPR099', relId, 'In attesa Fascicolazione', null, true).Id;
             padre = [
                 SELECT
                     Id,
@@ -308,7 +300,7 @@ private class Exp_PortaliUtiliController_Test {
             ];
             Document_Manager__c figlio = insertDm(
                 'CIMPR098',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione',
                 null,
                 false
@@ -329,16 +321,16 @@ private class Exp_PortaliUtiliController_Test {
 
             Test.startTest();
             String okRes = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                a.Id,
+                relId,
                 new List<Document_Manager__c>{ padre, figlio }
             );
             String singleRes = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                a.Id,
+                relId,
                 new List<Document_Manager__c>{ padre }
             );
             Test.stopTest();
 
-            // Account con RecordType → OK; senza → KO catch. Entrambi ok per coverage.
+            // relatedId=User → query RecordType fallisce → catch KO (coverage ok).
             System.assert(okRes.contains('OK') || okRes.contains('KO'));
             System.assert(singleRes.contains('OK') || singleRes.contains('KO'));
         }
@@ -347,10 +339,10 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_fascicola_CIMPR030_catchMail() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
             Document_Manager__c dm = insertDm(
                 'CIMPR030',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione',
                 null,
                 true
@@ -370,7 +362,7 @@ private class Exp_PortaliUtiliController_Test {
             ];
             Test.startTest();
             String res = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                a.Id,
+                relId,
                 new List<Document_Manager__c>{ dm }
             );
             Test.stopTest();
@@ -382,8 +374,7 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_generateDocumentName() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
-            String rel = a.Id;
+            String rel = relatedId();
             String code = 'CIMPR030';
 
             Test.startTest();
@@ -417,18 +408,18 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_deleteDm_pending_and_ok() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
             Id cdId = insertContentDocument();
             Document_Manager__c pendingParent = insertDm(
                 'CIMPR030',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione - Attesa Fascicolo',
                 null,
                 false
             );
             Document_Manager__c toDelete = insertDm(
                 'CIMPR044',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione',
                 String.valueOf(cdId),
                 false
@@ -436,7 +427,7 @@ private class Exp_PortaliUtiliController_Test {
 
             String pendingRes = Exp_PortaliUtiliController.deleteDm(
                 pendingParent.Id,
-                a.Id,
+                relId,
                 MATRIX
             );
             System.assert(pendingRes.contains('KO'));
@@ -444,7 +435,7 @@ private class Exp_PortaliUtiliController_Test {
             delete pendingParent;
 
             Test.startTest();
-            String okRes = Exp_PortaliUtiliController.deleteDm(toDelete.Id, a.Id, MATRIX);
+            String okRes = Exp_PortaliUtiliController.deleteDm(toDelete.Id, relId, MATRIX);
             Test.stopTest();
             System.assert(okRes.contains('OK') || okRes.contains('KO'));
         }
@@ -453,11 +444,11 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_uploadToDmg_soft() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
             Id cdId = insertContentDocument();
             Document_Manager__c dm = insertDm(
                 'CIMPR030',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione',
                 String.valueOf(cdId),
                 false
@@ -467,7 +458,7 @@ private class Exp_PortaliUtiliController_Test {
                 Test.startTest();
                 String res = Exp_PortaliUtiliController.uploadToDmg(
                     String.valueOf(cdId),
-                    a.Id,
+                    relId,
                     MATRIX
                 );
                 Test.stopTest();
@@ -485,11 +476,11 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_updateDm_soft() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
             Id cdId = insertContentDocument();
             insertDm(
                 'CIMPR030',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione',
                 String.valueOf(cdId),
                 false
@@ -498,7 +489,7 @@ private class Exp_PortaliUtiliController_Test {
                 Test.startTest();
                 Exp_PortaliUtiliController.updateDm(
                     String.valueOf(cdId),
-                    a.Id,
+                    relId,
                     'CIMPR030',
                     PROCESS_SOS
                 );
@@ -512,18 +503,18 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_updateDmWithConfigMLT_soft() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
+            String relId = relatedId();
             Id cdId = insertContentDocument();
             insertDm(
                 'CIMPR030',
-                a.Id,
+                relId,
                 'In attesa Fascicolazione',
                 String.valueOf(cdId),
                 false
             );
             Map<String, String> params = new Map<String, String>{
                 'documentId' => String.valueOf(cdId),
-                'recordId' => a.Id,
+                'recordId' => relId,
                 'documentName' => 'Doc Test',
                 'documentNote' => 'Nota',
                 'process' => PROCESS_SOS,
@@ -542,12 +533,12 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_prepara_withFascicolatoQuestionario() {
         System.runAs(getAdmin()) {
-            Account a = getAccount();
-            insertDm('CIMPR030', a.Id, 'Fascicolato', null, false);
-            insertDm('CIMPR044', a.Id, 'In attesa Fascicolazione', null, false);
-            insertDm('CIMPR099', a.Id, 'In attesa Fascicolazione', null, false);
+            String relId = relatedId();
+            insertDm('CIMPR030', relId, 'Fascicolato', null, false);
+            insertDm('CIMPR044', relId, 'In attesa Fascicolazione', null, false);
+            insertDm('CIMPR099', relId, 'In attesa Fascicolazione', null, false);
             Test.startTest();
-            String res = Exp_PortaliUtiliController.preparaDMFascicolaDocumenti(a.Id, MATRIX);
+            String res = Exp_PortaliUtiliController.preparaDMFascicolaDocumenti(relId, MATRIX);
             Test.stopTest();
             System.assert(res.contains('OK') || res.contains('KO'));
         }

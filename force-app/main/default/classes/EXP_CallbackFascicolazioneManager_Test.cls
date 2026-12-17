@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v2-20261217-callback-fasc-80pct
+// DEPLOY-MARKER: v3-20261217-callback-fasc-80pct
 /**
  * Test EXP_CallbackFascicolazioneManager — target >= 80%.
- * Deploy handler+test insieme (v2: fix NPE debug su registrazione null).
+ * Deploy handler+test insieme (v3: response sempre scritta; Fascicolazione senza Error).
  * Dipende da CMDT: Matrice_fascicolazione_callback__mdt (+ Document_Manager_Configuration__mdt).
  */
 @IsTest
@@ -649,18 +649,67 @@ private class EXP_CallbackFascicolazioneManager_Test {
                 'In attesa Fascicolazione'
             );
 
-            // solo Fascicolazione (registrazione null) — ramo c2 senza NPE
-            String body = '{"esiti":{"registrazione":null,"Fascicolazione":{"Error":null}}}';
+            // Senza chiave Error: in Apex {"Error":null} può creare comunque Error != null
+            String body = '{"esiti":{"Fascicolazione":{}}}';
             setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidOnlyFasc', body, false);
 
             Test.startTest();
             EXP_CallbackFascicolazioneManager.callbackFascicolazione();
             Test.stopTest();
 
-            System.assertEquals(
-                'Fascicolato',
-                [SELECT Stato__c FROM Document_Manager__c WHERE Id = :dm.Id].Stato__c
-            );
+            Document_Manager__c refreshed = [
+                SELECT Stato__c, Fascicolato__c FROM Document_Manager__c WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Fascicolato', refreshed.Stato__c);
+            System.assertEquals(true, refreshed.Fascicolato__c);
+        }
+    }
+
+    @IsTest
+    static void test_callback_uriTooShort_genericException() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            // Matrice match ma URI corto → ListException su [6]/[7] → catch generico + response body
+            RestRequest req = new RestRequest();
+            RestResponse res = new RestResponse();
+            req.requestURI = '/services/apexrest/export/fascicolazioni/' + mat.Context_Fascicolazione__c;
+            req.httpMethod = 'PUT';
+            req.requestBody = Blob.valueOf('{"esiti":{}}');
+            RestContext.request = req;
+            RestContext.response = res;
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            String body = RestContext.response.responseBody.toString();
+            System.assert(body.contains('400') || body.contains('EXCEPTION'));
+        }
+    }
+
+    @IsTest
+    static void test_callback_404_writesResponse() {
+        System.runAs(getAdminUser()) {
+            setupRest('CTX_INESISTENTE_XYZ_999', 'bk', 'gid', '{}', null);
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            System.assert(RestContext.response.responseBody.toString().contains('404'));
+        }
+    }
+
+    @IsTest
+    static void test_callback_ping_writesResponse() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            setupRest(mat.Context_Fascicolazione__c, 'bkPing', 'gidPing', '{"esiti":null}', true);
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            System.assert(RestContext.response.responseBody.toString().contains('PING'));
         }
     }
 }

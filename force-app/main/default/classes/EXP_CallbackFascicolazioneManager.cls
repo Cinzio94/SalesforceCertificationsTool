@@ -344,13 +344,14 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                 resp.cod = '400';
                 resp.message = '';
                 resp.description = 'EXCEPTION IS TROWN generic';
-                if (!Test.isRunningTest()) {
+                // Sempre scrive response (anche in test) per coverage + RestContext già valorizzato
+                if (RestContext.response != null) {
                     RestContext.response.addHeader('Content-Type', 'application/json');
                     RestContext.response.responseBody = Blob.valueOf(JSON.serialize(resp));
                 }
             }
         }
-        if (!Test.isRunningTest()) {
+        if (RestContext.response != null) {
             RestContext.response.addHeader('Content-Type', 'application/json');
             RestContext.response.responseBody = Blob.valueOf(JSON.serialize(resp));
         }

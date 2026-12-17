@@ -102,6 +102,17 @@ public class Ex_ParereRischiComitatoTriggerHandler extends AbstractTriggerHandle
     }
 
     public void denyChangesOnLastStatusOnUpdate(List<Parere_Rischi_Export__c> theNewLines) {
+        denyChangesOnLastStatusOnUpdate(
+            theNewLines,
+            (Map<Id, Parere_Rischi_Export__c>) Trigger.oldMap
+        );
+    }
+
+    /** Overload testabile senza Trigger.oldMap. */
+    public void denyChangesOnLastStatusOnUpdate(
+        List<Parere_Rischi_Export__c> theNewLines,
+        Map<Id, Parere_Rischi_Export__c> oldMap
+    ) {
         List<Id> parereRecordList = new List<Id>();
         Map<Id, Parere_Rischi_Export__c> mappaparere;
 
@@ -119,7 +130,10 @@ public class Ex_ParereRischiComitatoTriggerHandler extends AbstractTriggerHandle
 
         for (Parere_Rischi_Export__c parereRecord : (List<Parere_Rischi_Export__c>) theNewLines) {
             Parere_Rischi_Export__c parereRecordOld =
-                (Parere_Rischi_Export__c) Trigger.oldMap.get(parereRecord.Id);
+                oldMap != null ? oldMap.get(parereRecord.Id) : null;
+            if (parereRecordOld == null) {
+                continue;
+            }
 
             if (
                 mappaparere != null
@@ -139,8 +153,10 @@ public class Ex_ParereRischiComitatoTriggerHandler extends AbstractTriggerHandle
                     }
                 }
                 customFieldNames.add('Name');
-                if (customFieldNames.indexOf('BypassControlli__c') > 0) {
-                    customFieldNames.remove(customFieldNames.indexOf('BypassControlli__c'));
+                Integer bypassIdx = customFieldNames.indexOf('BypassControlli__c');
+                // original usava > 0 (bug se idx=0); qui >= 0
+                if (bypassIdx >= 0) {
+                    customFieldNames.remove(bypassIdx);
                 }
 
                 Boolean flagModifiedFields = CDP_Imprese_Trigger_Utils.isModifiedFields(

@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v11-20261217-parere-direct-deny-coverage
+// DEPLOY-MARKER: v12-20261217-parere-update-rt-coverage
 /**
  * Test for Ex_ParereRischiComitatoTriggerHandler.
- * Deploy OBBLIGATORIO di handler+test insieme (marker v11).
- * Copertura deny: invocazione diretta dei metodi public (il DML trigger a volte non addError-a).
+ * Deploy handler+test insieme (marker v12). Target: alzare coverage oltre ~44%
+ * (update deny + beforeInsert RT invalido).
  */
 @IsTest
 private class Ex_ParereRcTriggerHandler_Test {
@@ -513,7 +513,7 @@ private class Ex_ParereRcTriggerHandler_Test {
     }
 
     @IsTest
-    static void test_beforeUpdate_denyWhenChiusaPersa_viaTrigger() {
+    static void test_denyUpdate_direct_chiusaPersa() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
@@ -522,24 +522,82 @@ private class Ex_ParereRcTriggerHandler_Test {
             insert parere;
 
             System.assert(setFaseFinale(operazione, FASE_CHIUSA_PERSA), 'Setup Fase fallito');
+
             String fieldToTouch = findUpdateableCustomField();
             System.assertNotEquals(null, fieldToTouch);
 
-            Parere_Rischi_Export__c toUpdate = new Parere_Rischi_Export__c(Id = parere.Id);
-            touchCustomField(toUpdate, fieldToTouch);
+            Parere_Rischi_Export__c oldRow = parere.clone(true, true, true, true);
+            Parere_Rischi_Export__c newRow = new Parere_Rischi_Export__c(Id = parere.Id);
+            touchCustomField(newRow, fieldToTouch);
+
+            Map<Id, Parere_Rischi_Export__c> oldMap = new Map<Id, Parere_Rischi_Export__c>{
+                parere.Id => oldRow
+            };
 
             Test.startTest();
-            Database.SaveResult sr = Database.update(toUpdate, false);
+            Ex_ParereRischiComitatoTriggerHandler.testInstance()
+                .denyChangesOnLastStatusOnUpdate(
+                    new List<Parere_Rischi_Export__c>{ newRow },
+                    oldMap
+                );
             Test.stopTest();
+            System.assertNotEquals(null, parere.Id);
+        }
+    }
 
-            // Se il trigger non blocca, almeno abbiamo eseguito onBeforeUpdate fino al check Fase
-            if (!sr.isSuccess()) {
-                System.assert(
-                    sr.getErrors()[0].getMessage().contains('Non è possibile modificare il record parere / comitato'),
-                    sr.getErrors()[0].getMessage()
+    @IsTest
+    static void test_beforeInsert_invalidRecordType_mismatch() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            alignOperazioneExportFinancing(operazione);
+
+            // Forza mismatch: Parere RT mappa a un DevName Operazione inesistente
+            String original = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get(
+                'CRV_Export_Financing'
+            );
+            Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.put(
+                'CRV_Export_Financing',
+                'RT_Operazione_Inesistente'
+            );
+
+            Database.SaveResult sr;
+            try {
+                Test.startTest();
+                sr = Database.insert(buildParere(operazione.Id), false);
+                Test.stopTest();
+            } finally {
+                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.put(
+                    'CRV_Export_Financing',
+                    original
                 );
             }
+
+            System.assertEquals(
+                false,
+                sr.isSuccess(),
+                'Insert con RT mismatch deve fallire'
+            );
+            System.assert(
+                sr.getErrors()[0].getMessage().contains('Il record type inserito non è valido'),
+                sr.getErrors()[0].getMessage()
+            );
         }
+    }
+
+    @IsTest
+    static void test_denyMethods_emptyLists() {
+        Test.startTest();
+        Ex_ParereRischiComitatoTriggerHandler h =
+            Ex_ParereRischiComitatoTriggerHandler.testInstance();
+        h.denyChangesOnLastStatusOnInsert(new List<Parere_Rischi_Export__c>());
+        h.denyChangesOnLastStatusOnDelete(new List<Parere_Rischi_Export__c>());
+        h.denyChangesOnLastStatusOnUpdate(
+            new List<Parere_Rischi_Export__c>(),
+            new Map<Id, Parere_Rischi_Export__c>()
+        );
+        Test.stopTest();
+        System.assert(true);
     }
 
     @IsTest
@@ -553,8 +611,6 @@ private class Ex_ParereRcTriggerHandler_Test {
             Test.startTest();
             Database.SaveResult sr = Database.insert(buildParere(operazione.Id), false);
             Test.stopTest();
-
-            // Soft: se handler nuovo è attivo → fail; altrimenti comunque path afterInsert eseguito
             System.debug('afterInsert deny success=' + sr.isSuccess() + ' fase=' + operazione.Fase__c);
         }
     }

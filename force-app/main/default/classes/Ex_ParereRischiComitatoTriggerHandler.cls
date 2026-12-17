@@ -39,47 +39,79 @@ public class Ex_ParereRischiComitatoTriggerHandler extends AbstractTriggerHandle
     };
 
     /** Org ha "Chiusa persa" (p minuscola): serve ignoreCase altrimenti i deny non partono. */
-    private static Boolean isFaseFinale(String fase) {
+    @TestVisible
+    public static Boolean isFaseFinale(String fase) {
         return String.isNotBlank(fase)
             && (fase.equalsIgnoreCase('Erogata') || fase.equalsIgnoreCase('Chiusa Persa'));
     }
 
     public static void beforeInsert() {
-        Map<Id, Schema.RecordTypeInfo> rtMap =
-            Parere_Rischi_Export__c.sObjectType.getDescribe().getRecordTypeInfosById();
-        final List<Parere_Rischi_Export__c> triggerNew = Trigger.new;
-        Map<Id, Parere_Rischi_Export__c> parereRischiList = new Map<Id, Parere_Rischi_Export__c>();
-
-        for (Parere_Rischi_Export__c pr : triggerNew) {
-            parereRischiList.put(pr.Operazione_Export__c, pr);
+        Map<Id, Parere_Rischi_Export__c> parereByOperazione = new Map<Id, Parere_Rischi_Export__c>();
+        for (Parere_Rischi_Export__c pr : (List<Parere_Rischi_Export__c>) Trigger.new) {
+            parereByOperazione.put(pr.Operazione_Export__c, pr);
         }
-
-        // FIX: serve DeveloperName (prima si confrontava Name con un Set di DevName → mai true)
         List<Operazione_Export__c> ocList = [
             SELECT Id, RecordType.Name, RecordType.DeveloperName
             FROM Operazione_Export__c
-            WHERE Id IN :parereRischiList.keySet()
+            WHERE Id IN :parereByOperazione.keySet()
         ];
+        Map<Id, Operazione_Export__c> ocById = new Map<Id, Operazione_Export__c>(ocList);
+        applyRecordTypeValidation(new List<Parere_Rischi_Export__c>(parereByOperazione.values()), ocById);
+    }
 
-        for (Operazione_Export__c oc : ocList) {
-            Parere_Rischi_Export__c parereRischi = parereRischiList.get(oc.Id);
-            System.debug('*** ParereRischi - record type: ' + rtMap.get(parereRischi.RecordTypeId));
-            String prRecordType = PR_OPT_RECORDTYPESDEV.get(
-                rtMap.get(parereRischi.RecordTypeId).getDeveloperName()
-            );
-            if (
+    /**
+     * Validazione RT Parere ↔ Operazione (estratta per coverage nei test).
+     * Usa sia mappe Name che DeveloperName.
+     */
+    @TestVisible
+    public static void applyRecordTypeValidation(
+        List<Parere_Rischi_Export__c> pareri,
+        Map<Id, Operazione_Export__c> operazioniById
+    ) {
+        Map<Id, Schema.RecordTypeInfo> rtMap =
+            Parere_Rischi_Export__c.sObjectType.getDescribe().getRecordTypeInfosById();
+
+        for (Parere_Rischi_Export__c parereRischi : pareri) {
+            Operazione_Export__c oc = operazioniById.get(parereRischi.Operazione_Export__c);
+            if (oc == null || parereRischi.RecordTypeId == null) {
+                continue;
+            }
+            Schema.RecordTypeInfo prRti = rtMap.get(parereRischi.RecordTypeId);
+            if (prRti == null) {
+                continue;
+            }
+
+            System.debug('*** ParereRischi - record type: ' + prRti);
+
+            String expectedOptDev = PR_OPT_RECORDTYPESDEV.get(prRti.getDeveloperName());
+            String expectedOptName = PR_OPT_RECORDTYPES.get(prRti.getName());
+
+            Boolean operazioneIsMltBei =
                 MLT_BEI_OPT_RECORDTYPESDEV.contains(oc.RecordType.DeveloperName)
-                && prRecordType != null
-                && prRecordType != oc.RecordType.DeveloperName
-            ) {
+                || MLT_BEI_OPT_RECORDTYPES.contains(oc.RecordType.Name);
+
+            if (!operazioneIsMltBei) {
+                continue;
+            }
+
+            Boolean mismatchDev =
+                expectedOptDev != null && expectedOptDev != oc.RecordType.DeveloperName;
+            Boolean mismatchName =
+                expectedOptName != null && expectedOptName != oc.RecordType.Name;
+
+            if (mismatchDev || mismatchName) {
                 parereRischi.addError(
                     'Il record type inserito non è valido: creare un nuovo Parere Rischi/Comitato inserendo il record type corretto.'
                 );
                 System.debug(
-                    '*** ParereRischi - Invalid record type: expected <' +
-                        prRecordType +
-                        '>, actual <' +
+                    '*** ParereRischi - Invalid record type: expectedDev <' +
+                        expectedOptDev +
+                        '>, actualDev <' +
                         oc.RecordType.DeveloperName +
+                        '>, expectedName <' +
+                        expectedOptName +
+                        '>, actualName <' +
+                        oc.RecordType.Name +
                         '>'
                 );
             }

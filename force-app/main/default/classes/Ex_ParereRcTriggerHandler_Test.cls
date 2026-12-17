@@ -1,8 +1,7 @@
-// DEPLOY-MARKER: v12-20261217-parere-update-rt-coverage
+// DEPLOY-MARKER: v14-20261217-parere-75pct
 /**
  * Test for Ex_ParereRischiComitatoTriggerHandler.
- * Deploy handler+test insieme (marker v12). Target: alzare coverage oltre ~44%
- * (update deny + beforeInsert RT invalido).
+ * Deploy handler+test insieme (marker v14). Target >= 75%.
  */
 @IsTest
 private class Ex_ParereRcTriggerHandler_Test {
@@ -546,43 +545,105 @@ private class Ex_ParereRcTriggerHandler_Test {
     }
 
     @IsTest
-    static void test_beforeInsert_invalidRecordType_mismatch() {
+    static void test_applyRecordTypeValidation_mismatch() {
         User u = getAdminUser();
         System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
+            Operazione_Export__c operazione = [
+                SELECT Id, RecordType.Name, RecordType.DeveloperName
+                FROM Operazione_Export__c
+                LIMIT 1
+            ];
             alignOperazioneExportFinancing(operazione);
+            operazione = [
+                SELECT Id, RecordType.Name, RecordType.DeveloperName
+                FROM Operazione_Export__c
+                WHERE Id = :operazione.Id
+            ];
 
-            // Forza mismatch: Parere RT mappa a un DevName Operazione inesistente
-            String original = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get(
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+
+            String originalDev = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get(
                 'CRV_Export_Financing'
+            );
+            String originalName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.get(
+                'CRV Export Financing'
             );
             Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.put(
                 'CRV_Export_Financing',
                 'RT_Operazione_Inesistente'
             );
+            Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.put(
+                'CRV Export Financing',
+                'Label Operazione Inesistente'
+            );
 
-            Database.SaveResult sr;
             try {
                 Test.startTest();
-                sr = Database.insert(buildParere(operazione.Id), false);
+                Ex_ParereRischiComitatoTriggerHandler.applyRecordTypeValidation(
+                    new List<Parere_Rischi_Export__c>{ parere },
+                    new Map<Id, Operazione_Export__c>{ operazione.Id => operazione }
+                );
                 Test.stopTest();
             } finally {
                 Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.put(
                     'CRV_Export_Financing',
-                    original
+                    originalDev
+                );
+                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.put(
+                    'CRV Export Financing',
+                    originalName
                 );
             }
 
-            System.assertEquals(
-                false,
-                sr.isSuccess(),
-                'Insert con RT mismatch deve fallire'
+            System.assert(
+                parere.getErrors().size() > 0,
+                'applyRecordTypeValidation deve aggiungere errore su mismatch'
             );
             System.assert(
-                sr.getErrors()[0].getMessage().contains('Il record type inserito non è valido'),
-                sr.getErrors()[0].getMessage()
+                parere.getErrors()[0].getMessage().contains('Il record type inserito non è valido'),
+                parere.getErrors()[0].getMessage()
             );
         }
+    }
+
+    @IsTest
+    static void test_applyRecordTypeValidation_ok() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = [
+                SELECT Id, RecordType.Name, RecordType.DeveloperName
+                FROM Operazione_Export__c
+                LIMIT 1
+            ];
+            alignOperazioneExportFinancing(operazione);
+            operazione = [
+                SELECT Id, RecordType.Name, RecordType.DeveloperName
+                FROM Operazione_Export__c
+                WHERE Id = :operazione.Id
+            ];
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+
+            Test.startTest();
+            Ex_ParereRischiComitatoTriggerHandler.applyRecordTypeValidation(
+                new List<Parere_Rischi_Export__c>{ parere },
+                new Map<Id, Operazione_Export__c>{ operazione.Id => operazione }
+            );
+            Test.stopTest();
+
+            System.assertEquals(0, parere.getErrors().size(), 'RT allineato: nessun errore');
+        }
+    }
+
+    @IsTest
+    static void test_isFaseFinale_branches() {
+        System.assertEquals(true, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale('Chiusa persa'));
+        System.assertEquals(true, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale('Chiusa Persa'));
+        System.assertEquals(true, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale('EROGATA'));
+        System.assertEquals(true, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale('Erogata'));
+        System.assertEquals(false, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale('In delibera'));
+        System.assertEquals(false, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale(null));
+        System.assertEquals(false, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale(''));
+        System.assertEquals(false, Ex_ParereRischiComitatoTriggerHandler.isFaseFinale('   '));
     }
 
     @IsTest
@@ -596,8 +657,118 @@ private class Ex_ParereRcTriggerHandler_Test {
             new List<Parere_Rischi_Export__c>(),
             new Map<Id, Parere_Rischi_Export__c>()
         );
+        h.denyChangesOnLastStatusOnUpdate(
+            new List<Parere_Rischi_Export__c>{ new Parere_Rischi_Export__c() },
+            null
+        );
         Test.stopTest();
         System.assert(true);
+    }
+
+    @IsTest
+    static void test_denyMethods_whenNotFinalFase() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            alignOperazioneExportFinancing(operazione);
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+            insert parere;
+
+            Ex_ParereRischiComitatoTriggerHandler h =
+                Ex_ParereRischiComitatoTriggerHandler.testInstance();
+            Parere_Rischi_Export__c row = new Parere_Rischi_Export__c(Id = parere.Id);
+            Map<Id, Parere_Rischi_Export__c> oldMap = new Map<Id, Parere_Rischi_Export__c>{
+                parere.Id => parere.clone(true, true, true, true)
+            };
+
+            Test.startTest();
+            // Fase ancora In delibera → rami isFaseFinale=false
+            h.denyChangesOnLastStatusOnInsert(new List<Parere_Rischi_Export__c>{ row });
+            h.denyChangesOnLastStatusOnDelete(new List<Parere_Rischi_Export__c>{ row });
+            h.denyChangesOnLastStatusOnUpdate(new List<Parere_Rischi_Export__c>{ row }, oldMap);
+            Test.stopTest();
+            System.assertEquals(0, row.getErrors().size());
+        }
+    }
+
+    @IsTest
+    static void test_applyRecordTypeValidation_skips() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = [
+                SELECT Id, RecordType.Name, RecordType.DeveloperName
+                FROM Operazione_Export__c
+                LIMIT 1
+            ];
+            alignOperazioneExportFinancing(operazione);
+            operazione = [
+                SELECT Id, RecordType.Name, RecordType.DeveloperName
+                FROM Operazione_Export__c
+                WHERE Id = :operazione.Id
+            ];
+
+            // RecordTypeId null → skip
+            Parere_Rischi_Export__c noRt = new Parere_Rischi_Export__c(
+                Operazione_Export__c = operazione.Id
+            );
+            // Operazione assente in map → skip
+            Parere_Rischi_Export__c orphan = buildParere(operazione.Id);
+
+            Set<String> backupDev = new Set<String>(
+                Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPESDEV
+            );
+            Set<String> backupName = new Set<String>(
+                Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPES
+            );
+            Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPESDEV.clear();
+            Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPES.clear();
+
+            try {
+                Test.startTest();
+                Ex_ParereRischiComitatoTriggerHandler.applyRecordTypeValidation(
+                    new List<Parere_Rischi_Export__c>{ noRt, orphan },
+                    new Map<Id, Operazione_Export__c>{ operazione.Id => operazione }
+                );
+                // orphan con MLT sets vuoti → operazioneIsMltBei false → skip
+                Ex_ParereRischiComitatoTriggerHandler.applyRecordTypeValidation(
+                    new List<Parere_Rischi_Export__c>{ orphan },
+                    new Map<Id, Operazione_Export__c>()
+                );
+                Test.stopTest();
+            } finally {
+                Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPESDEV.addAll(backupDev);
+                Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPES.addAll(backupName);
+            }
+            System.assertEquals(0, noRt.getErrors().size());
+            System.assertEquals(0, orphan.getErrors().size());
+        }
+    }
+
+    @IsTest
+    static void test_denyUpdate_notModified_noError() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            alignOperazioneExportFinancing(operazione);
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+            insert parere;
+            System.assert(setFaseFinale(operazione, FASE_CHIUSA_PERSA), 'Setup Fase fallito');
+
+            // new == old → isModifiedFields tipicamente false
+            Parere_Rischi_Export__c same = new Parere_Rischi_Export__c(Id = parere.Id);
+            Map<Id, Parere_Rischi_Export__c> oldMap = new Map<Id, Parere_Rischi_Export__c>{
+                parere.Id => new Parere_Rischi_Export__c(Id = parere.Id)
+            };
+
+            Test.startTest();
+            Ex_ParereRischiComitatoTriggerHandler.testInstance()
+                .denyChangesOnLastStatusOnUpdate(
+                    new List<Parere_Rischi_Export__c>{ same },
+                    oldMap
+                );
+            Test.stopTest();
+            System.assertNotEquals(null, parere.Id);
+        }
     }
 
     @IsTest

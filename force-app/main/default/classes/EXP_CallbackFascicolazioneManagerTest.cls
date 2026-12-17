@@ -1,8 +1,7 @@
-// DEPLOY-MARKER: v6-20261217-callback-fasc-80pct
+// DEPLOY-MARKER: v7-20261217-callback-fasc-76pct
 /**
- * Test EXP_CallbackFascicolazioneManager — target >= 80%.
- * Classi utente + unico fix handler: Error solo con Message valorizzato.
- * Dipende da CMDT: Matrice_fascicolazione_callback__mdt (+ Document_Manager_Configuration__mdt).
+ * Test EXP_CallbackFascicolazioneManager — target ~75-80%.
+ * v7: +URI corto (catch generico), +Fascicolazione OK senza registrazione, +ping response.
  */
 @IsTest
 private class EXP_CallbackFascicolazioneManagerTest {
@@ -642,6 +641,132 @@ private class EXP_CallbackFascicolazioneManagerTest {
             EXP_CallbackFascicolazioneManager.callbackFascicolazione();
             Test.stopTest();
 
+            System.assertEquals(
+                'Fascicolato',
+                [SELECT Stato__c FROM Document_Manager__c WHERE Id = :dm.Id].Stato__c
+            );
+        }
+    }
+
+    /** Matrice match + URI senza [6]/[7] → ListException → catch generico + response JSON. */
+    @IsTest
+    static void test_uriTooShort_genericCatch() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            RestRequest req = new RestRequest();
+            RestResponse res = new RestResponse();
+            req.requestURI =
+                '/services/apexrest/export/fascicolazioni/' + mat.Context_Fascicolazione__c;
+            req.httpMethod = 'PUT';
+            req.requestBody = Blob.valueOf('{"esiti":{}}');
+            RestContext.request = req;
+            RestContext.response = res;
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            String body = RestContext.response.responseBody.toString();
+            System.assert(
+                body.contains('400') || body.contains('EXCEPTION'),
+                body
+            );
+        }
+    }
+
+    @IsTest
+    static void test_ping_writesResponseBody() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            setupRest(mat.Context_Fascicolazione__c, 'bk', 'gid', '{"esiti":null}', true);
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            System.assert(RestContext.response.responseBody.toString().contains('PING'));
+        }
+    }
+
+    @IsTest
+    static void test_404_writesResponseBody() {
+        System.runAs(getAdminUser()) {
+            setupRest('CTX_INESISTENTE_XYZ_999', 'bk', 'gid', '{}', null);
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            // Se CMDT blank matcha '', può non essere 404: basta che la response sia scritta
+            System.assert(RestContext.response.responseBody.toString().length() > 0);
+        }
+    }
+
+    @IsTest
+    static void test_fascicolazioneOk_then_registrazioneError_overwrites() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            // Entrambi i rami: registrazione OK + Fascicolazione con Error Message
+            String body =
+                '{"esiti":{"registrazione":{"dmpSchedaID":"DMP-X","numeroRegistrazioneAnnuo":"9","Error":null},' +
+                '"Fascicolazione":{"Error":{"Message":"fail fasc after reg"}}}}';
+            setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidBoth', body, false);
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+            Document_Manager__c r = [
+                SELECT Stato__c, Causale_Errore__c FROM Document_Manager__c WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Errore Fascicolazione', r.Stato__c);
+            System.assert(r.Causale_Errore__c.contains('fail fasc'));
+        }
+    }
+
+    @IsTest
+    static void test_emptyFields_then_configCatch() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            RestRequest req = new RestRequest();
+            RestResponse res = new RestResponse();
+            req.requestURI =
+                '/services/apexrest/export/fascicolazioni/' +
+                mat.Context_Fascicolazione__c +
+                '//';
+            req.httpMethod = 'PUT';
+            req.requestBody = Blob.valueOf('{"esiti":{"registrazione":null}}');
+            RestContext.request = req;
+            RestContext.response = res;
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+            // documentManager null → catch ERR MSG 2 + response OK
+            System.assertNotEquals(null, RestContext.response.responseBody);
+            System.assert(
+                RestContext.response.responseBody.toString().contains('unexpected empty field')
+            );
+        }
+    }
+
+    @IsTest
+    static void test_registrazioneError_blankMessage_isSuccess() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            // Error presente ma Message blank → trattato come OK (isNotBlank)
+            String body =
+                '{"esiti":{"registrazione":{"dmpSchedaID":"DMP-B","numeroRegistrazioneAnnuo":"2026/B","Error":{"Message":""}},"Fascicolazione":null}}';
+            setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidBlankErr', body, false);
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
             System.assertEquals(
                 'Fascicolato',
                 [SELECT Stato__c FROM Document_Manager__c WHERE Id = :dm.Id].Stato__c

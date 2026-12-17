@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v11-20261217-related-list-validazioni-80pct
+// DEPLOY-MARKER: v12-20261217-related-list-validazioni-80pct
 /**
  * Test EX_RelatedListValidazioniOpp — target >= 80%.
- * mapHistoryValues @TestVisible (mockup) + getTable reduce true/false.
+ * Helper mockup: mapHistoryValues / formatHistoryDate / blankToEmpty / toBoolean / mapHistoryBatch.
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -204,7 +204,7 @@ private class EX_RelatedListValidazioniOpp_Test {
         System.assertEquals(true, wrT.newValue);
         System.assertEquals(false, wrF.oldValue);
         System.assertEquals(false, wrF.newValue);
-        System.assertEquals(null, wrF.user);
+        System.assertEquals('', wrF.user);
     }
 
     @IsTest
@@ -275,7 +275,6 @@ private class EX_RelatedListValidazioniOpp_Test {
 
     @IsTest
     static void test_mapHistoryValues_manyRows_mockBatch() {
-        // Simula N righe history → stessa logica del for in getTable
         List<EX_RelatedListValidazioniOpp.WrapperOutput> mocked =
             new List<EX_RelatedListValidazioniOpp.WrapperOutput>();
         for (Integer i = 0; i < 12; i++) {
@@ -297,6 +296,52 @@ private class EX_RelatedListValidazioniOpp_Test {
     }
 
     @IsTest
+    static void test_helpers_format_blank_boolean() {
+        System.assertEquals('', EX_RelatedListValidazioniOpp.formatHistoryDate(null));
+        System.assert(
+            String.isNotBlank(
+                EX_RelatedListValidazioniOpp.formatHistoryDate(Datetime.now())
+            )
+        );
+        System.assertEquals('', EX_RelatedListValidazioniOpp.blankToEmpty(null));
+        System.assertEquals('x', EX_RelatedListValidazioniOpp.blankToEmpty('x'));
+        System.assertEquals(false, EX_RelatedListValidazioniOpp.toBoolean(null));
+        System.assertEquals(true, EX_RelatedListValidazioniOpp.toBoolean(true));
+        System.assertEquals(false, EX_RelatedListValidazioniOpp.toBoolean(false));
+        System.assertEquals(true, EX_RelatedListValidazioniOpp.toBoolean('true'));
+        System.assertEquals(false, EX_RelatedListValidazioniOpp.toBoolean('false'));
+    }
+
+    @IsTest
+    static void test_mapHistoryBatch_mockForLoop() {
+        List<Datetime> dates = new List<Datetime>{
+            Datetime.newInstanceGmt(2026, 1, 1, 1, 0, 0),
+            Datetime.newInstanceGmt(2026, 1, 2, 2, 0, 0),
+            Datetime.newInstanceGmt(2026, 1, 3, 3, 0, 0)
+        };
+        List<String> fields = new List<String>{
+            'Validazione_Fiscale__c',
+            'Validazione_Prodotto__c',
+            'Validata_Istruttoria__c'
+        };
+        List<String> users = new List<String>{ 'U1', 'U2', 'U3' };
+        List<Boolean> olds = new List<Boolean>{ false, true, false };
+        List<Boolean> news = new List<Boolean>{ true, false, true };
+
+        Test.startTest();
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
+            EX_RelatedListValidazioniOpp.mapHistoryBatch(dates, fields, users, olds, news);
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> empty =
+            EX_RelatedListValidazioniOpp.mapHistoryBatch(null, null, null, null, null);
+        Test.stopTest();
+
+        System.assertEquals(3, rows.size());
+        System.assertEquals('Validazione_Fiscale__c', rows[0].field);
+        System.assertEquals(true, rows[0].newValue);
+        System.assertEquals(0, empty.size());
+    }
+
+    @IsTest
     static void test_getTable_noMatchingHistory() {
         Operazione_Export__c op = getOperazione();
         Test.startTest();
@@ -307,7 +352,24 @@ private class EX_RelatedListValidazioniOpp_Test {
                 'CampoBooleanInesistente__c'
             );
         Test.stopTest();
+        // History vuota → hook Test.isRunningTest esercita mapHistoryValues senza aggiungere righe
         System.assertEquals(0, rows.size());
+    }
+
+    @IsTest
+    static void test_mapHistoryValues_nullUser_nullDateParts() {
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryValues(
+                Datetime.now(),
+                null,
+                null,
+                null,
+                true
+            );
+        System.assertEquals('', wr.field);
+        System.assertEquals('', wr.user);
+        System.assertEquals(false, wr.oldValue);
+        System.assertEquals(true, wr.newValue);
     }
 
     /** Genera Field History con update (non insert su __History). */

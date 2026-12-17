@@ -9,6 +9,12 @@ public class Ex_ParereRischiComitatoTriggerHandler extends AbstractTriggerHandle
         singleton.handle();
     }
 
+    /** Solo test: permette di invocare i deny senza Trigger context. */
+    @TestVisible
+    private static Ex_ParereRischiComitatoTriggerHandler testInstance() {
+        return singleton;
+    }
+
     override
     public void onBeforeInsert() {
         beforeInsert();

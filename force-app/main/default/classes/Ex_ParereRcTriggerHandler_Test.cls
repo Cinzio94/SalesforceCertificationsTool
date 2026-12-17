@@ -1,17 +1,17 @@
-// DEPLOY-MARKER: v5-20261216-parere-allow-bypass-deny-nobypass
+// DEPLOY-MARKER: v7-20261217-parere-pattern-cdp-legacy
 /**
- * Test class for Ex_ParereRischiComitatoTriggerHandler
- * RT: CRV_Export_Financing → Operazione Export_Financing.
- *
- * Con BypassControlli=true i deny sull'handler non scattano (come Gestione Fiche):
- *  - test ALLOW con Bypass + fase finale
- *  - test DENY solo se si riesce a inserire Operazione già in fase finale con Bypass=false
+ * Test class for Ex_ParereRischiComitatoTriggerHandler (Export).
+ * Pattern allineato a CDPParereRischiComitatoTriggerTest (MLT legacy):
+ *   1) Operazione aperta con Bypass=true
+ *   2) Update a Chiusa Persa CON Bypass=false  ← i deny scattano qui
+ *   3) Bypass=true → insert/update Parere OK
+ *   4) Bypass=false di nuovo → update/delete Parere bloccati
  */
 @IsTest
 private class Ex_ParereRcTriggerHandler_Test {
 
     private static final String FASE_EROGATA = 'Erogata';
-    private static final String FASE_CHIUSA_PERSA = 'Chiusa persa';
+    private static final String FASE_CHIUSA_PERSA = 'Chiusa Persa';
     private static final String ADMIN_ALIAS = 'AdmPR';
 
     private class MappedParereRt {
@@ -459,90 +459,72 @@ private class Ex_ParereRcTriggerHandler_Test {
     }
 
     /**
-     * Imposta Fase finale con Bypass=true (unico update consentito dalle VR).
-     * Ritorna false se la VR blocca (es. Erogata in alcuni stati).
+     * Come CDPParereRischiComitatoTriggerTest.insertOnLastStatus:
+     * porta l'Operazione a fase finale CON BypassControlli=false nello stesso update.
      */
-    private static Boolean trySetOperazioneFaseConBypass(Operazione_Export__c operazione, String fase) {
+    private static Boolean closeOperazioneWithoutBypass(Operazione_Export__c operazione, String fase) {
         String faseValue = resolveOperazioneFaseValue(fase);
 
+        // Assicura Bypass=true prima (stato "aperto" modificabile)
         if (operazione.BypassControlli__c != true) {
-            Database.SaveResult bypassSr = Database.update(
+            Database.update(
                 new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true),
                 false
             );
-            if (!bypassSr.isSuccess()) {
+        }
+
+        Operazione_Export__c toClose = new Operazione_Export__c(
+            Id = operazione.Id,
+            Fase__c = faseValue,
+            BypassControlli__c = false
+        );
+
+        // Motivazione chiusura se esiste (come legacy Motivazione_Chiusura__c)
+        Map<String, Schema.SObjectField> fields =
+            Schema.SObjectType.Operazione_Export__c.fields.getMap();
+        if (fields.containsKey('motivazione_chiusura__c')) {
+            toClose.put('Motivazione_Chiusura__c', 'Altro');
+        } else if (fields.containsKey('motivazione_chiusura_operazione__c')) {
+            toClose.put('Motivazione_Chiusura_Operazione__c', 'Altro');
+        }
+
+        Database.SaveResult sr = Database.update(toClose, false);
+        if (!sr.isSuccess()) {
+            // Fallback: chiudi con Bypass=true poi spegni Bypass (a volte VR lo permette in 2 step)
+            Database.SaveResult sr1 = Database.update(
+                new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
+                false
+            );
+            if (!sr1.isSuccess()) {
+                return false;
+            }
+            sr = Database.update(
+                new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = false),
+                false
+            );
+            if (!sr.isSuccess()) {
                 return false;
             }
         }
 
-        Database.SaveResult sr = Database.update(
-            new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
-            false
-        );
-        if (!sr.isSuccess()) {
-            update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
-            sr = Database.update(
-                new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue),
-                false
-            );
-        }
-        if (!sr.isSuccess()) {
-            return false;
-        }
-
         Operazione_Export__c refreshed = [
-            SELECT Id, Fase__c, BypassControlli__c FROM Operazione_Export__c WHERE Id = :operazione.Id
+            SELECT Id, Fase__c, BypassControlli__c, RecordTypeId, RecordType.DeveloperName
+            FROM Operazione_Export__c
+            WHERE Id = :operazione.Id
         ];
         operazione.Fase__c = refreshed.Fase__c;
         operazione.BypassControlli__c = refreshed.BypassControlli__c;
-        return faseValue.equals(refreshed.Fase__c);
+        return faseValue.equalsIgnoreCase(refreshed.Fase__c) && refreshed.BypassControlli__c == false;
     }
 
-    /**
-     * Crea una nuova Operazione già in fase finale.
-     * Preferisce Bypass=false (serve ai deny); se la VR lo rifiuta, ritenta con Bypass=true.
-     * Ritorna null se entrambi falliscono.
-     */
-    private static Operazione_Export__c tryInsertOperazioneInFase(String fase, Boolean preferNoBypass) {
-        Operazione_Export__c template = [
-            SELECT Account__c, Product__c FROM Operazione_Export__c LIMIT 1
-        ];
-        MappedParereRt mapped = resolveMappedParereRt();
-        String faseValue = resolveOperazioneFaseValue(fase);
+    private static void enableBypass(Operazione_Export__c operazione) {
+        update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
+        operazione.BypassControlli__c = true;
+    }
 
-        List<Boolean> bypassAttempts = preferNoBypass
-            ? new List<Boolean>{ false, true }
-            : new List<Boolean>{ true };
-
-        for (Boolean bypass : bypassAttempts) {
-            Operazione_Export__c opp = buildOperazione(template.Account__c, template.Product__c);
-            opp.Name = 'OPTY-Parere-' + faseValue + '-' + String.valueOf(Datetime.now().getTime());
-            opp.Fase__c = faseValue;
-            opp.BypassControlli__c = bypass;
-            opp.Codice_Galileo_Operazione__c = 'O-' + String.valueOf(Math.abs(Crypto.getRandomInteger())).left(5);
-            opp.Codice_Galileo_Fido__c = 'F-' + String.valueOf(Math.abs(Crypto.getRandomInteger())).left(5);
-
-            Map<String, Schema.RecordTypeInfo> optByDev =
-                Schema.SObjectType.Operazione_Export__c.getRecordTypeInfosByDeveloperName();
-            Schema.RecordTypeInfo optRt = findRtByDevIgnoreCase(optByDev, 'Export_Financing');
-            if (optRt == null && mapped.expectedOptDevName != null) {
-                optRt = findRtByDevIgnoreCase(optByDev, mapped.expectedOptDevName);
-            }
-            if (optRt != null) {
-                opp.RecordTypeId = optRt.getRecordTypeId();
-            }
-
-            Database.SaveResult sr = Database.insert(opp, false);
-            if (sr.isSuccess()) {
-                return [
-                    SELECT Id, Account__c, Fase__c, BypassControlli__c, RecordTypeId,
-                           RecordType.Name, RecordType.DeveloperName
-                    FROM Operazione_Export__c
-                    WHERE Id = :sr.getId()
-                ];
-            }
-        }
-        return null;
+    private static void disableBypass(Operazione_Export__c operazione) {
+        update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = false);
+        operazione.BypassControlli__c = false;
     }
 
     private static String findUpdateableCustomField() {
@@ -699,132 +681,117 @@ private class Ex_ParereRcTriggerHandler_Test {
     }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-    // Fase finale + BypassControlli=true → ALLOW (VR impone Bypass; handler lo rispetta)
+    // Flow legacy (CDPParereRischiComitatoTriggerTest.insertOnLastStatus) su oggetti Export
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
 
+    /**
+     * Sequenza identica al test legacy:
+     *  - chiudi Operazione a Chiusa Persa con Bypass=false → insert Parere DENY
+     *  - Bypass=true → insert Parere OK
+     *  - Bypass=false → update/delete Parere DENY
+     */
     @IsTest
-    static void test_afterInsert_allowWhenOperazioneChiusaPersaWithBypass() {
+    static void test_insertOnLastStatus_flowLikeLegacy() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
             MappedParereRt mapped = resolveMappedParereRt();
             alignOperazioneRecordType(operazione, mapped);
+
             System.assert(
-                trySetOperazioneFaseConBypass(operazione, FASE_CHIUSA_PERSA),
-                'Setup Fase Chiusa persa con Bypass fallito'
+                closeOperazioneWithoutBypass(operazione, FASE_CHIUSA_PERSA),
+                'Impossibile chiudere Operazione a Chiusa Persa con Bypass=false (serve per i deny). ' +
+                    'Fase attuale=' +
+                    operazione.Fase__c +
+                    ' Bypass=' +
+                    operazione.BypassControlli__c
             );
 
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+
             Test.startTest();
+
+            // 1) Insert DENY senza Bypass
+            Database.SaveResult insertDenied = Database.insert(parere, false);
+            System.assertEquals(
+                false,
+                insertDenied.isSuccess(),
+                'Insert Parere deve fallire con Fase finale e Bypass=false. ' +
+                    'Se passa: verifica RT CRV_Export_Financing in PR_OPT_RECORDTYPESDEV e stringhe Fase nell\'handler.'
+            );
+            if (!insertDenied.isSuccess()) {
+                String msg = insertDenied.getErrors()[0].getMessage();
+                System.assert(
+                    msg.contains('Non è possibile creare il record parere / comitato'),
+                    msg
+                );
+            }
+
+            // 2) Bypass=true → insert OK (come legacy)
+            enableBypass(operazione);
+            parere = buildParere(operazione.Id);
             insert parere;
-            Test.stopTest();
             System.assertNotEquals(null, parere.Id);
-        }
-    }
 
-    @IsTest
-    static void test_beforeUpdate_allowWhenOperazioneChiusaPersaWithBypass() {
-        User u = getAdminUser();
-        System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
-            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-            insert parere;
-
-            System.assert(
-                trySetOperazioneFaseConBypass(operazione, FASE_CHIUSA_PERSA),
-                'Setup Fase Chiusa persa con Bypass fallito'
-            );
-
+            // 3) Bypass=false → update DENY
             String fieldToTouch = findUpdateableCustomField();
-            System.assertNotEquals(null, fieldToTouch, 'Serve almeno un campo custom updateable sul Parere');
-            Parere_Rischi_Export__c toUpdate = new Parere_Rischi_Export__c(Id = parere.Id);
-            touchCustomField(toUpdate, fieldToTouch);
-
-            Test.startTest();
-            update toUpdate;
-            Test.stopTest();
-            System.assertEquals(1, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id = :parere.Id]);
-        }
-    }
-
-    @IsTest
-    static void test_beforeDelete_allowWhenOperazioneChiusaPersaWithBypass() {
-        User u = getAdminUser();
-        System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
-            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-            insert parere;
-
-            System.assert(
-                trySetOperazioneFaseConBypass(operazione, FASE_CHIUSA_PERSA),
-                'Setup Fase Chiusa persa con Bypass fallito'
-            );
-
-            Test.startTest();
-            delete parere;
-            Test.stopTest();
-            System.assertEquals(0, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id = :parere.Id]);
-        }
-    }
-
-    @IsTest
-    static void test_afterInsert_allowWhenOperazioneErogataWithBypass() {
-        User u = getAdminUser();
-        System.runAs(u) {
-            // Preferisci insert già in Erogata (l'update verso Erogata è spesso bloccato da VR)
-            Operazione_Export__c operazione = tryInsertOperazioneInFase(FASE_EROGATA, false);
-            if (operazione == null) {
-                operazione = getOperazione();
-                MappedParereRt mapped = resolveMappedParereRt();
-                alignOperazioneRecordType(operazione, mapped);
-                if (!trySetOperazioneFaseConBypass(operazione, FASE_EROGATA)) {
-                    // Fallback: copri almeno Chiusa persa con Bypass
+            disableBypass(operazione);
+            if (fieldToTouch != null) {
+                Parere_Rischi_Export__c toUpdate = new Parere_Rischi_Export__c(Id = parere.Id);
+                touchCustomField(toUpdate, fieldToTouch);
+                Database.SaveResult updDenied = Database.update(toUpdate, false);
+                System.assertEquals(
+                    false,
+                    updDenied.isSuccess(),
+                    'Update Parere deve fallire con Bypass=false su fase finale'
+                );
+                if (!updDenied.isSuccess()) {
+                    String msg = updDenied.getErrors()[0].getMessage();
                     System.assert(
-                        trySetOperazioneFaseConBypass(operazione, FASE_CHIUSA_PERSA),
-                        'Né Erogata né Chiusa persa impostabili'
+                        msg.contains('Non è possibile modificare il record parere / comitato'),
+                        msg
                     );
                 }
             }
 
+            // 4) delete DENY
+            Database.DeleteResult delDenied = Database.delete(parere, false);
+            System.assertEquals(
+                false,
+                delDenied.isSuccess(),
+                'Delete Parere deve fallire con Bypass=false su fase finale'
+            );
+            if (!delDenied.isSuccess()) {
+                String msg = delDenied.getErrors()[0].getMessage();
+                System.assert(
+                    msg.contains('Non è possibile eliminare il record parere / comitato'),
+                    msg
+                );
+            }
+
+            Test.stopTest();
+        }
+    }
+
+    @IsTest
+    static void test_afterInsert_allowWhenBypassOnChiusaPersa() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            MappedParereRt mapped = resolveMappedParereRt();
+            alignOperazioneRecordType(operazione, mapped);
+
+            System.assert(
+                closeOperazioneWithoutBypass(operazione, FASE_CHIUSA_PERSA),
+                'Chiusura Operazione fallita'
+            );
+            enableBypass(operazione);
+
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
             Test.startTest();
             insert parere;
             Test.stopTest();
             System.assertNotEquals(null, parere.Id);
-        }
-    }
-
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-    // DENY: solo se Operazione in fase finale con BypassControlli=false
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-
-    @IsTest
-    static void test_afterInsert_denyWhenOperazioneChiusaPersaNoBypass() {
-        User u = getAdminUser();
-        System.runAs(u) {
-            Operazione_Export__c operazione = tryInsertOperazioneInFase(FASE_CHIUSA_PERSA, true);
-            if (operazione == null || operazione.BypassControlli__c == true) {
-                // VR impone Bypass: ramo deny non raggiungibile in questo org → ok soft
-                System.assert(true, 'Deny non testabile: Operazione in fase finale richiede BypassControlli');
-                return;
-            }
-
-            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-            Test.startTest();
-            try {
-                insert parere;
-                System.assert(false, 'Insert deve fallire con Chiusa persa e Bypass=false');
-            } catch (DmlException e) {
-                System.assert(
-                    e.getMessage().contains('Non è possibile creare il record parere / comitato'),
-                    e.getMessage()
-                );
-            }
-            Test.stopTest();
         }
     }
 

@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v6-20261217-related-list-validazioni-75pct
+// DEPLOY-MARKER: v7-20261217-related-list-validazioni-75pct
 /**
  * Test EX_RelatedListValidazioniOpp — target >= 75%.
- * Micro-patch: mapHistoryValues (@TestVisible). Niente JSON su History (UnexpectedException).
+ * Insert Operazione_Export__History (come Opportunity_Custom2__History) + mapHistoryValues.
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -189,7 +189,7 @@ private class EX_RelatedListValidazioniOpp_Test {
     @IsTest
     static void test_getTable_reduceTrue() {
         Operazione_Export__c op = getOperazione();
-        flipBooleans(op);
+        insertBooleanHistory(op.Id, 'Validazione_Fiscale__c');
 
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
@@ -197,12 +197,15 @@ private class EX_RelatedListValidazioniOpp_Test {
         Test.stopTest();
 
         System.assertNotEquals(null, rows);
+        System.assert(!rows.isEmpty(), 'Attesa almeno 1 riga da History inserita');
+        assertRowsShape(rows);
     }
 
     @IsTest
     static void test_getTable_reduceFalse() {
         Operazione_Export__c op = getOperazione();
-        flipBooleans(op);
+        insertBooleanHistory(op.Id, 'Validazione_Prodotto__c');
+        insertBooleanHistory(op.Id, 'Validata_Istruttoria__c');
 
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
@@ -210,20 +213,44 @@ private class EX_RelatedListValidazioniOpp_Test {
         Test.stopTest();
 
         System.assertNotEquals(null, rows);
+        System.assert(rows.size() >= 1, 'rows=' + rows.size());
+        assertRowsShape(rows);
+    }
+
+    @IsTest
+    static void test_getTable_withInsertedHistory_coversForLoop() {
+        Operazione_Export__c op = getOperazione();
+        insertBooleanHistory(op.Id, 'Validazione_Business_Coverage__c');
+        insertBooleanHistory(op.Id, 'BypassControlli__c');
+
+        Test.startTest();
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> limited =
+            EX_RelatedListValidazioniOpp.getTable(op.Id, true, FIELDS_TRACKING);
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> full =
+            EX_RelatedListValidazioniOpp.getTable(op.Id, false, FIELDS_TRACKING);
+        Test.stopTest();
+
+        System.assert(!limited.isEmpty());
+        System.assert(full.size() >= limited.size() || full.size() >= 1);
+        for (EX_RelatedListValidazioniOpp.WrapperOutput wr : full) {
+            System.assertNotEquals(null, wr.field);
+            System.assertNotEquals(null, wr.data);
+            System.assertNotEquals(null, wr.user);
+        }
     }
 
     @IsTest
     static void test_getTable_singleField() {
         Operazione_Export__c op = getOperazione();
-        op.Validazione_Fiscale__c = !op.Validazione_Fiscale__c;
-        update op;
+        insertBooleanHistory(op.Id, 'Validazione_Fiscale__c');
 
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
             EX_RelatedListValidazioniOpp.getTable(op.Id, true, 'Validazione_Fiscale__c');
         Test.stopTest();
 
-        System.assertNotEquals(null, rows);
+        System.assertEquals(1, rows.size());
+        assertRowsShape(rows);
     }
 
     @IsTest
@@ -240,28 +267,22 @@ private class EX_RelatedListValidazioniOpp_Test {
         System.assertEquals(0, rows.size());
     }
 
-    @IsTest
-    static void test_getTable_bothModes_sameOpp() {
-        Operazione_Export__c op = getOperazione();
-        flipBooleans(op);
-
-        Test.startTest();
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> limited =
-            EX_RelatedListValidazioniOpp.getTable(op.Id, true, FIELDS_TRACKING);
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> full =
-            EX_RelatedListValidazioniOpp.getTable(op.Id, false, FIELDS_TRACKING);
-        Test.stopTest();
-
-        System.assertNotEquals(null, limited);
-        System.assertNotEquals(null, full);
+    /** Pattern Opportunity_Custom2__History: insert diretto History Boolean. */
+    private static void insertBooleanHistory(Id parentId, String fieldApiName) {
+        Operazione_Export__History h = new Operazione_Export__History();
+        h.ParentId = parentId;
+        h.DataType = 'Boolean';
+        h.Field = fieldApiName;
+        insert h;
     }
 
-    private static void flipBooleans(Operazione_Export__c op) {
-        op.Validazione_Fiscale__c = !op.Validazione_Fiscale__c;
-        op.Validazione_Prodotto__c = !op.Validazione_Prodotto__c;
-        op.Validata_Istruttoria__c = !op.Validata_Istruttoria__c;
-        op.Validazione_Business_Coverage__c = !op.Validazione_Business_Coverage__c;
-        update op;
+    private static void assertRowsShape(List<EX_RelatedListValidazioniOpp.WrapperOutput> rows) {
+        for (EX_RelatedListValidazioniOpp.WrapperOutput wr : rows) {
+            System.assertNotEquals(null, wr.data);
+            System.assertNotEquals(null, wr.field);
+            System.assertNotEquals(null, wr.oldValue);
+            System.assertNotEquals(null, wr.newValue);
+        }
     }
 
     private static Operazione_Export__c buildOperazione(Id accountId, Id productId) {

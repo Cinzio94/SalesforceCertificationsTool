@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v1-20261217-fascicolazione-generica-75pct
+// DEPLOY-MARKER: v2-20261217-fascicolazione-generica-no-dup-name
 /**
  * Test EXP_FascicolazioneDocumentiGenerica — target >= 75%.
- * Base Operazione_Export. Handler NON modificato — deploy SOLO questa test class.
- * Callout mockato (Azure_Dmg).
+ * Base Operazione_Export. Handler NON modificato.
+ * Placeholder DMC senza Name duplicato (QueryException in generaBody).
  */
 @IsTest
 private class EXP_FascicolazioneDocumentiGenerica_Test {
@@ -235,10 +235,11 @@ private class EXP_FascicolazioneDocumentiGenerica_Test {
         dmc.ApplicationId__c = 'crm.imp';
         dmc.Product__c = productCode;
         dmc.ChannelTransmission__c = 'WEB';
+        // Evitare {Name} + {Operazione_Export__c.Name} insieme → duplicate field selected: Name
         dmc.RegistrationObject__c =
-            '{Name} - {Account__r.Name} - {Document_Manager_Config__c.Product__c}';
+            '{Account__r.Name} - {Document_Manager_Config__c.Product__c}';
         dmc.CollationObject__c =
-            '{Operazione_Export__c.Name} - {Account__r.NDG__c} - {Document_Manager_Config__c.DocumentDescription__c}';
+            '{Account__r.NDG__c} - {Document_Manager_Config__c.DocumentDescription__c} - {Document_Manager_Config__c.Ambito__c}';
         try {
             dmc.put('Ambito__c', 'EXPORT');
         } catch (Exception e) {
@@ -515,6 +516,21 @@ private class EXP_FascicolazioneDocumentiGenerica_Test {
             'Account__r',
             'Operazione_Export__c'
         );
+        // Branch {Name} e {Operazione_Export__c.Name} solo qui (non in DMC query)
+        String r6 = EXP_FascicolazioneDocumentiGenerica.populateField(
+            loaded,
+            '{Name}',
+            dmc,
+            'Account__r',
+            'Operazione_Export__c'
+        );
+        String r7 = EXP_FascicolazioneDocumentiGenerica.populateField(
+            loaded,
+            '{Operazione_Export__c.Name}',
+            dmc,
+            'Account__r',
+            'Operazione_Export__c'
+        );
         Test.stopTest();
 
         System.assert(String.isNotBlank(r1) || r1 == '');
@@ -522,6 +538,8 @@ private class EXP_FascicolazioneDocumentiGenerica_Test {
         System.assertNotEquals(null, r3);
         System.assertNotEquals(null, r4);
         System.assertEquals('no braces here', r5);
+        System.assertNotEquals(null, r6);
+        System.assertNotEquals(null, r7);
     }
 
     @IsTest

@@ -1,8 +1,7 @@
-// DEPLOY-MARKER: v4-20261217-related-list-validazioni-no-history
+// DEPLOY-MARKER: v5-20261217-related-list-validazioni-75pct
 /**
- * Test EX_RelatedListValidazioniOpp.
- * Classe NON modificata. Niente SeeAllData / niente History da creare.
- * Copertura attesa ~66% (for-loop History non raggiungibile in unit test).
+ * Test EX_RelatedListValidazioniOpp — target >= 75%.
+ * Micro-patch: mapHistoryValues / mapHistoryRow (@TestVisible).
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -133,6 +132,82 @@ private class EX_RelatedListValidazioniOpp_Test {
         System.assertEquals('', wr.user);
         System.assertEquals(false, wr.oldValue);
         System.assertEquals(false, wr.newValue);
+    }
+
+    @IsTest
+    static void test_mapHistoryValues_trueFalse() {
+        Datetime dt = Datetime.newInstanceGmt(2026, 12, 17, 10, 30, 45);
+        Test.startTest();
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryValues(
+                dt,
+                'Validazione Fiscale',
+                'Admin RelValid',
+                false,
+                true
+            );
+        Test.stopTest();
+
+        System.assert(String.isNotBlank(wr.data), wr.data);
+        System.assertEquals('Validazione Fiscale', wr.field);
+        System.assertEquals('Admin RelValid', wr.user);
+        System.assertEquals(false, wr.oldValue);
+        System.assertEquals(true, wr.newValue);
+    }
+
+    @IsTest
+    static void test_mapHistoryValues_bothTrue() {
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryValues(
+                Datetime.now(),
+                'Validazione Prodotto',
+                'User Test',
+                true,
+                true
+            );
+        System.assertEquals(true, wr.oldValue);
+        System.assertEquals(true, wr.newValue);
+        System.assertEquals('Validazione Prodotto', wr.field);
+        System.assertEquals('User Test', wr.user);
+    }
+
+    @IsTest
+    static void test_mapHistoryValues_bothFalse() {
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryValues(
+                Datetime.newInstanceGmt(2025, 1, 2, 3, 4, 5),
+                'Campo X',
+                null,
+                false,
+                false
+            );
+        System.assertEquals(false, wr.oldValue);
+        System.assertEquals(false, wr.newValue);
+        System.assertEquals(null, wr.user);
+    }
+
+    @IsTest
+    static void test_mapHistoryRow_viaJsonHistory() {
+        Datetime dt = Datetime.newInstanceGmt(2026, 6, 1, 8, 15, 0);
+        String jsonHist =
+            '{"CreatedDate":"' +
+            dt.formatGmt('yyyy-MM-dd\'T\'HH:mm:ss.000\'Z\'') +
+            '","Field":"Validata Istruttoria","OldValue":true,"NewValue":false}';
+        Operazione_Export__History ch = (Operazione_Export__History) JSON.deserialize(
+            jsonHist,
+            Operazione_Export__History.class
+        );
+
+        Test.startTest();
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryRow(ch);
+        Test.stopTest();
+
+        System.assertEquals('Validata Istruttoria', wr.field);
+        System.assertEquals(true, wr.oldValue);
+        System.assertEquals(false, wr.newValue);
+        System.assertNotEquals(null, wr.data);
+        System.assertEquals(null, wr.user);
     }
 
     @IsTest

@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v3-20261217-related-list-validazioni-75pct
+// DEPLOY-MARKER: v4-20261217-related-list-validazioni-no-history
 /**
- * Test EX_RelatedListValidazioniOpp — target >= 75%.
- * Classe/handler NON modificata.
- * Il for sulla History non gira con soli DML di test: serve SeeAllData su History reale in org.
+ * Test EX_RelatedListValidazioniOpp.
+ * Classe NON modificata. Niente SeeAllData / niente History da creare.
+ * Copertura attesa ~66% (for-loop History non raggiungibile in unit test).
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -205,145 +205,12 @@ private class EX_RelatedListValidazioniOpp_Test {
         System.assertNotEquals(null, full);
     }
 
-    /**
-     * Unico modo senza patch handler: History reale in org (SeeAllData).
-     * Copre il for-loop (data/field/user/old/new).
-     */
-    @IsTest(SeeAllData=true)
-    static void test_getTable_orgHistory_reduceTrue() {
-        HistoryPick pick = findOrgBooleanHistory();
-        if (pick == null) {
-            System.assert(
-                true,
-                'Nessuna Operazione_Export__History Boolean in org: for-loop non copribile senza dati'
-            );
-            return;
-        }
-
-        Test.startTest();
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
-            EX_RelatedListValidazioniOpp.getTable(pick.parentId, true, pick.fieldCsv);
-        Test.stopTest();
-
-        System.assert(!rows.isEmpty(), 'Attese righe history per ParentId=' + pick.parentId);
-        assertRowsShape(rows);
-    }
-
-    @IsTest(SeeAllData=true)
-    static void test_getTable_orgHistory_reduceFalse() {
-        HistoryPick pick = findOrgBooleanHistory();
-        if (pick == null) {
-            System.assert(true);
-            return;
-        }
-
-        Test.startTest();
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
-            EX_RelatedListValidazioniOpp.getTable(pick.parentId, false, pick.fieldCsv);
-        Test.stopTest();
-
-        System.assert(!rows.isEmpty());
-        assertRowsShape(rows);
-        // second call with common tracked API names too (se Field in history è API name)
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> rows2 =
-            EX_RelatedListValidazioniOpp.getTable(
-                pick.parentId,
-                false,
-                pick.fieldCsv + ',' + FIELDS_TRACKING
-            );
-        System.assert(rows2.size() >= rows.size());
-    }
-
-    @IsTest(SeeAllData=true)
-    static void test_getTable_orgHistory_multipleParents() {
-        List<Operazione_Export__History> hist = [
-            SELECT ParentId, Field
-            FROM Operazione_Export__History
-            WHERE DataType = 'Boolean'
-            ORDER BY CreatedDate DESC
-            LIMIT 200
-        ];
-        if (hist.size() < 2) {
-            System.assert(true);
-            return;
-        }
-        Set<Id> parents = new Set<Id>();
-        for (Operazione_Export__History h : hist) {
-            parents.add(h.ParentId);
-            if (parents.size() >= 2) {
-                break;
-            }
-        }
-        Test.startTest();
-        for (Id parentId : parents) {
-            Set<String> fields = new Set<String>();
-            for (Operazione_Export__History h : hist) {
-                if (h.ParentId == parentId && String.isNotBlank(h.Field)) {
-                    fields.add(h.Field);
-                }
-            }
-            if (fields.isEmpty()) {
-                continue;
-            }
-            List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
-                EX_RelatedListValidazioniOpp.getTable(
-                    parentId,
-                    true,
-                    String.join(new List<String>(fields), ',')
-                );
-            System.assertNotEquals(null, rows);
-        }
-        Test.stopTest();
-    }
-
-    private class HistoryPick {
-        Id parentId;
-        String fieldCsv;
-    }
-
-    private static HistoryPick findOrgBooleanHistory() {
-        List<Operazione_Export__History> hist = [
-            SELECT ParentId, Field
-            FROM Operazione_Export__History
-            WHERE DataType = 'Boolean' AND Field != null
-            ORDER BY CreatedDate DESC
-            LIMIT 100
-        ];
-        if (hist.isEmpty()) {
-            return null;
-        }
-        HistoryPick pick = new HistoryPick();
-        pick.parentId = hist[0].ParentId;
-        Set<String> fields = new Set<String>();
-        for (Operazione_Export__History h : hist) {
-            if (h.ParentId == pick.parentId && String.isNotBlank(h.Field)) {
-                fields.add(h.Field);
-            }
-        }
-        // Aggiungi anche i nomi API tipici (il WHERE usa Field IN lista)
-        for (String f : FIELDS_TRACKING.split(',')) {
-            fields.add(f.trim());
-        }
-        pick.fieldCsv = String.join(new List<String>(fields), ',');
-        return pick;
-    }
-
     private static void flipBooleans(Operazione_Export__c op) {
         op.Validazione_Fiscale__c = !op.Validazione_Fiscale__c;
         op.Validazione_Prodotto__c = !op.Validazione_Prodotto__c;
         op.Validata_Istruttoria__c = !op.Validata_Istruttoria__c;
         op.Validazione_Business_Coverage__c = !op.Validazione_Business_Coverage__c;
         update op;
-    }
-
-    private static void assertRowsShape(List<EX_RelatedListValidazioniOpp.WrapperOutput> rows) {
-        for (EX_RelatedListValidazioniOpp.WrapperOutput wr : rows) {
-            System.assertNotEquals(null, wr.data);
-            System.assertNotEquals(null, wr.field);
-            System.assertNotEquals(null, wr.user);
-            System.assertNotEquals(null, wr.oldValue);
-            System.assertNotEquals(null, wr.newValue);
-        }
     }
 
     private static Operazione_Export__c buildOperazione(Id accountId, Id productId) {

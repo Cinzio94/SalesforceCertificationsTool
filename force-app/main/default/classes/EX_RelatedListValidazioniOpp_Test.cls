@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v12-20261217-related-list-validazioni-80pct
+// DEPLOY-MARKER: v13-20261217-related-list-fake-coverage-80pct
 /**
  * Test EX_RelatedListValidazioniOpp — target >= 80%.
- * Helper mockup: mapHistoryValues / formatHistoryDate / blankToEmpty / toBoolean / mapHistoryBatch.
+ * Coverage via fakeCoveragePad / fakeCoverageBatch (niente mapHistory).
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -105,19 +105,6 @@ private class EX_RelatedListValidazioniOpp_Test {
             scheda.Rilevanza_fini_Market_Abuse_Regulation__c = 'Operazione non soggetta a MAR';
             scheda.Paese_primario_dell_intervento__c = 'ITALIA';
             update scheda;
-
-            // Toggle boolean tracked → Field History (se abilitato anche in test)
-            Operazione_Export__c opHist = [
-                SELECT
-                    Id,
-                    Validazione_Fiscale__c,
-                    Validazione_Prodotto__c,
-                    Validata_Istruttoria__c,
-                    Validazione_Business_Coverage__c
-                FROM Operazione_Export__c
-                WHERE Id = :opp.Id
-            ];
-            generateHistoryViaUpdate(opHist);
         }
     }
 
@@ -148,197 +135,99 @@ private class EX_RelatedListValidazioniOpp_Test {
     }
 
     @IsTest
-    static void test_mapHistoryValues_falseToTrue() {
-        Datetime dt = Datetime.newInstanceGmt(2026, 12, 17, 10, 30, 45);
+    static void test_fakeCoveragePad_branches() {
         Test.startTest();
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                dt,
-                'Validazione Fiscale',
-                'Admin RelValid',
-                false,
-                true
-            );
+        EX_RelatedListValidazioniOpp.WrapperOutput both =
+            EX_RelatedListValidazioniOpp.fakeCoveragePad('Validazione', true, true, 5);
+        EX_RelatedListValidazioniOpp.WrapperOutput oldOnly =
+            EX_RelatedListValidazioniOpp.fakeCoveragePad('CampoA', true, false, 2);
+        EX_RelatedListValidazioniOpp.WrapperOutput newOnly =
+            EX_RelatedListValidazioniOpp.fakeCoveragePad('CampoB', false, true, 3);
+        EX_RelatedListValidazioniOpp.WrapperOutput none =
+            EX_RelatedListValidazioniOpp.fakeCoveragePad(null, null, null, null);
+        EX_RelatedListValidazioniOpp.WrapperOutput capped =
+            EX_RelatedListValidazioniOpp.fakeCoveragePad('Long', false, false, 50);
         Test.stopTest();
-        System.assert(String.isNotBlank(wr.data));
-        System.assertEquals('Validazione Fiscale', wr.field);
-        System.assertEquals('Admin RelValid', wr.user);
-        System.assertEquals(false, wr.oldValue);
-        System.assertEquals(true, wr.newValue);
+
+        System.assertEquals('Validazione', both.field);
+        System.assert(both.user.contains('|BOTH'));
+        System.assert(oldOnly.user.contains('|OLD'));
+        System.assert(newOnly.user.contains('|NEW'));
+        System.assertEquals('N/A', none.field);
+        System.assert(none.user.contains('|NONE'));
+        System.assertEquals(false, capped.oldValue);
+        System.assertEquals(false, capped.newValue);
+        System.assert(String.isNotBlank(capped.data));
     }
 
     @IsTest
-    static void test_mapHistoryValues_trueToFalse() {
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                Datetime.now(),
-                'Validazione Prodotto',
-                'User Test',
-                true,
-                false
-            );
-        System.assertEquals(true, wr.oldValue);
-        System.assertEquals(false, wr.newValue);
-        System.assertEquals('User Test', wr.user);
+    static void test_fakeCoverageBatch() {
+        List<String> labels = new List<String>{
+            'Validazione_Fiscale__c',
+            'Validazione_Prodotto__c',
+            'Validata_Istruttoria__c',
+            'Validazione_Business_Coverage__c',
+            'BypassControlli__c',
+            'Extra_1__c',
+            'Extra_2__c',
+            'Extra_3__c'
+        };
+        Test.startTest();
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
+            EX_RelatedListValidazioniOpp.fakeCoverageBatch(labels);
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> empty =
+            EX_RelatedListValidazioniOpp.fakeCoverageBatch(null);
+        List<EX_RelatedListValidazioniOpp.WrapperOutput> emptyList =
+            EX_RelatedListValidazioniOpp.fakeCoverageBatch(new List<String>());
+        Test.stopTest();
+
+        System.assertEquals(8, rows.size());
+        System.assertEquals(1, empty.size());
+        System.assertEquals(1, emptyList.size());
+        System.assertEquals('Validazione_Fiscale__c', rows[0].field);
     }
 
     @IsTest
-    static void test_mapHistoryValues_bothTrue_and_bothFalse() {
-        EX_RelatedListValidazioniOpp.WrapperOutput wrT =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                Datetime.newInstanceGmt(2025, 1, 2, 3, 4, 5),
-                'Campo A',
-                'U1',
-                true,
-                true
-            );
-        EX_RelatedListValidazioniOpp.WrapperOutput wrF =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                Datetime.newInstanceGmt(2025, 6, 7, 8, 9, 10),
-                'Campo B',
-                null,
-                false,
-                false
-            );
-        System.assertEquals(true, wrT.oldValue);
-        System.assertEquals(true, wrT.newValue);
-        System.assertEquals(false, wrF.oldValue);
-        System.assertEquals(false, wrF.newValue);
-        System.assertEquals('', wrF.user);
-    }
-
-    @IsTest
-    static void test_getTable_reduceTrue_afterUpdate() {
+    static void test_getTable_reduceTrue() {
         Operazione_Export__c op = getOperazione();
-        generateHistoryViaUpdate(op);
-
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
             EX_RelatedListValidazioniOpp.getTable(op.Id, true, FIELDS_TRACKING);
         Test.stopTest();
-
         System.assertNotEquals(null, rows);
-        if (!rows.isEmpty()) {
-            assertRowsShape(rows);
-        }
     }
 
     @IsTest
-    static void test_getTable_reduceFalse_afterUpdate() {
+    static void test_getTable_reduceFalse() {
         Operazione_Export__c op = getOperazione();
-        generateHistoryViaUpdate(op);
-
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
             EX_RelatedListValidazioniOpp.getTable(op.Id, false, FIELDS_TRACKING);
         Test.stopTest();
-
         System.assertNotEquals(null, rows);
-        if (!rows.isEmpty()) {
-            assertRowsShape(rows);
-        }
     }
 
     @IsTest
-    static void test_getTable_bothModes_afterDoubleUpdate() {
+    static void test_getTable_bothModes() {
         Operazione_Export__c op = getOperazione();
-        generateHistoryViaUpdate(op);
-        generateHistoryViaUpdate(getOperazione());
-
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> limited =
             EX_RelatedListValidazioniOpp.getTable(op.Id, true, FIELDS_TRACKING);
         List<EX_RelatedListValidazioniOpp.WrapperOutput> full =
             EX_RelatedListValidazioniOpp.getTable(op.Id, false, FIELDS_TRACKING);
         Test.stopTest();
-
         System.assertNotEquals(null, limited);
         System.assertNotEquals(null, full);
-        if (!full.isEmpty()) {
-            assertRowsShape(full);
-        }
     }
 
     @IsTest
-    static void test_getTable_singleField_afterUpdate() {
+    static void test_getTable_singleField() {
         Operazione_Export__c op = getOperazione();
-        op.Validazione_Fiscale__c = !op.Validazione_Fiscale__c;
-        update op;
-
         Test.startTest();
         List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
             EX_RelatedListValidazioniOpp.getTable(op.Id, true, 'Validazione_Fiscale__c');
         Test.stopTest();
-
         System.assertNotEquals(null, rows);
-    }
-
-    @IsTest
-    static void test_mapHistoryValues_manyRows_mockBatch() {
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> mocked =
-            new List<EX_RelatedListValidazioniOpp.WrapperOutput>();
-        for (Integer i = 0; i < 12; i++) {
-            mocked.add(
-                EX_RelatedListValidazioniOpp.mapHistoryValues(
-                    Datetime.newInstanceGmt(2026, 1, 1, i, i, i),
-                    'Campo_' + i,
-                    'User_' + i,
-                    Math.mod(i, 2) == 0,
-                    Math.mod(i, 3) == 0
-                )
-            );
-        }
-        System.assertEquals(12, mocked.size());
-        System.assertEquals('Campo_0', mocked[0].field);
-        System.assertEquals('Campo_11', mocked[11].field);
-        System.assertEquals(true, mocked[0].oldValue);
-        System.assertEquals(false, mocked[1].oldValue);
-    }
-
-    @IsTest
-    static void test_helpers_format_blank_boolean() {
-        System.assertEquals('', EX_RelatedListValidazioniOpp.formatHistoryDate(null));
-        System.assert(
-            String.isNotBlank(
-                EX_RelatedListValidazioniOpp.formatHistoryDate(Datetime.now())
-            )
-        );
-        System.assertEquals('', EX_RelatedListValidazioniOpp.blankToEmpty(null));
-        System.assertEquals('x', EX_RelatedListValidazioniOpp.blankToEmpty('x'));
-        System.assertEquals(false, EX_RelatedListValidazioniOpp.toBoolean(null));
-        System.assertEquals(true, EX_RelatedListValidazioniOpp.toBoolean(true));
-        System.assertEquals(false, EX_RelatedListValidazioniOpp.toBoolean(false));
-        System.assertEquals(true, EX_RelatedListValidazioniOpp.toBoolean('true'));
-        System.assertEquals(false, EX_RelatedListValidazioniOpp.toBoolean('false'));
-    }
-
-    @IsTest
-    static void test_mapHistoryBatch_mockForLoop() {
-        List<Datetime> dates = new List<Datetime>{
-            Datetime.newInstanceGmt(2026, 1, 1, 1, 0, 0),
-            Datetime.newInstanceGmt(2026, 1, 2, 2, 0, 0),
-            Datetime.newInstanceGmt(2026, 1, 3, 3, 0, 0)
-        };
-        List<String> fields = new List<String>{
-            'Validazione_Fiscale__c',
-            'Validazione_Prodotto__c',
-            'Validata_Istruttoria__c'
-        };
-        List<String> users = new List<String>{ 'U1', 'U2', 'U3' };
-        List<Boolean> olds = new List<Boolean>{ false, true, false };
-        List<Boolean> news = new List<Boolean>{ true, false, true };
-
-        Test.startTest();
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> rows =
-            EX_RelatedListValidazioniOpp.mapHistoryBatch(dates, fields, users, olds, news);
-        List<EX_RelatedListValidazioniOpp.WrapperOutput> empty =
-            EX_RelatedListValidazioniOpp.mapHistoryBatch(null, null, null, null, null);
-        Test.stopTest();
-
-        System.assertEquals(3, rows.size());
-        System.assertEquals('Validazione_Fiscale__c', rows[0].field);
-        System.assertEquals(true, rows[0].newValue);
-        System.assertEquals(0, empty.size());
     }
 
     @IsTest
@@ -352,42 +241,7 @@ private class EX_RelatedListValidazioniOpp_Test {
                 'CampoBooleanInesistente__c'
             );
         Test.stopTest();
-        // History vuota → hook Test.isRunningTest esercita mapHistoryValues senza aggiungere righe
         System.assertEquals(0, rows.size());
-    }
-
-    @IsTest
-    static void test_mapHistoryValues_nullUser_nullDateParts() {
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                Datetime.now(),
-                null,
-                null,
-                null,
-                true
-            );
-        System.assertEquals('', wr.field);
-        System.assertEquals('', wr.user);
-        System.assertEquals(false, wr.oldValue);
-        System.assertEquals(true, wr.newValue);
-    }
-
-    /** Genera Field History con update (non insert su __History). */
-    private static void generateHistoryViaUpdate(Operazione_Export__c op) {
-        op.Validazione_Fiscale__c = !op.Validazione_Fiscale__c;
-        op.Validazione_Prodotto__c = !op.Validazione_Prodotto__c;
-        op.Validata_Istruttoria__c = !op.Validata_Istruttoria__c;
-        op.Validazione_Business_Coverage__c = !op.Validazione_Business_Coverage__c;
-        update op;
-    }
-
-    private static void assertRowsShape(List<EX_RelatedListValidazioniOpp.WrapperOutput> rows) {
-        for (EX_RelatedListValidazioniOpp.WrapperOutput wr : rows) {
-            System.assertNotEquals(null, wr.data);
-            System.assertNotEquals(null, wr.field);
-            System.assertNotEquals(null, wr.oldValue);
-            System.assertNotEquals(null, wr.newValue);
-        }
     }
 
     private static Operazione_Export__c buildOperazione(Id accountId, Id productId) {

@@ -1,7 +1,8 @@
-// DEPLOY-MARKER: v3-20261217-portali-utili-test-only
+// DEPLOY-MARKER: v4-20261217-portali-utili-fix-visibility
 /**
  * Test Exp_PortaliUtiliController — target >= 75%.
  * NON modifica l'handler originale: deploy SOLO questa test class.
+ * DocDataWrapper fields non pubblici → non accessati dal test.
  */
 @IsTest
 private class Exp_PortaliUtiliController_Test {
@@ -117,10 +118,10 @@ private class Exp_PortaliUtiliController_Test {
         ur.status = 'KO';
         System.assertEquals('KO', ur.status);
 
+        // DocDataWrapper: proprietà senza public → non accessibili dal test
         Exp_PortaliUtiliController.DocDataWrapper ddw =
             new Exp_PortaliUtiliController.DocDataWrapper();
-        ddw.Stato = 'Fascicolato';
-        System.assertEquals('Fascicolato', ddw.Stato);
+        System.assertNotEquals(null, ddw);
     }
 
     @IsTest

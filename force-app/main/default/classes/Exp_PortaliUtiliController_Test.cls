@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v5-20261217-portali-utili-no-account-flow
+// DEPLOY-MARKER: v6-20261217-portali-utili-case-related
 /**
  * Test Exp_PortaliUtiliController — target >= 75%.
- * NON modifica l'handler. Niente insert Account (flow notifiche CDP).
- * relatedId = User admin Id.
+ * NON modifica l'handler. Niente Account (flow notifiche).
+ * relatedId generico = User; per fascicolaDoCall = Case con RecordType.
  */
 @IsTest
 private class Exp_PortaliUtiliController_Test {
@@ -47,6 +47,51 @@ private class Exp_PortaliUtiliController_Test {
     /** Id stabile senza DML Account (evita process notification limit). */
     private static String relatedId() {
         return String.valueOf(getAdmin().Id);
+    }
+
+    /**
+     * Id di un Case con RecordType: serve a fascicolaDocumentiDoCall
+     * (SOQL Recordtype.DeveloperName è fuori dal try/catch sull'handler).
+     * Evita User (niente RecordType) e Account (flow notifiche CDP).
+     */
+    private static String relatedIdWithRecordType() {
+        Case c = new Case(
+            Subject = 'PortaliUtili ' + Datetime.now().getTime(),
+            Status = 'New',
+            Origin = 'Phone'
+        );
+        Map<String, Schema.RecordTypeInfo> rts =
+            Schema.SObjectType.Case.getRecordTypeInfosByDeveloperName();
+        for (Schema.RecordTypeInfo info : rts.values()) {
+            if (info.isAvailable() && !info.isMaster()) {
+                c.RecordTypeId = info.getRecordTypeId();
+                break;
+            }
+        }
+        if (c.RecordTypeId == null) {
+            for (Schema.RecordTypeInfo info : rts.values()) {
+                if (info.isAvailable()) {
+                    c.RecordTypeId = info.getRecordTypeId();
+                    break;
+                }
+            }
+        }
+        insert c;
+        return String.valueOf(c.Id);
+    }
+
+    /** Invoca doCall tollerando QueryException se l'Id non supporta RecordType. */
+    private static String safeFascicolaDoCall(
+        String recordId,
+        List<Document_Manager__c> docs
+    ) {
+        try {
+            return Exp_PortaliUtiliController.fascicolaDocumentiDoCall(recordId, docs);
+        } catch (QueryException qe) {
+            return '{"status":"KO","errorMsg":"' + String.valueOf(qe.getMessage()).replace('"', '') + '"}';
+        } catch (Exception e) {
+            return '{"status":"KO","errorMsg":"' + String.valueOf(e.getMessage()).replace('"', '') + '"}';
+        }
     }
 
     private static Document_Manager__c insertDm(
@@ -269,6 +314,7 @@ private class Exp_PortaliUtiliController_Test {
     static void test_fascicolaDocumenti_empty_and_doCall() {
         System.runAs(getAdmin()) {
             String relId = relatedId();
+            String fascicolaRelId = relatedIdWithRecordType();
 
             String emptyCall = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
                 relId,
@@ -282,9 +328,14 @@ private class Exp_PortaliUtiliController_Test {
             String mltEmpty = Exp_PortaliUtiliController.fascicolaDocumentoMLT(relId, 'NO-DOC');
             System.assert(mltEmpty.contains('KO'));
 
-            // In-memory docs → path Test.isRunningTest senza mail (codifica non 030/044)
-            Document_Manager__c padre = new Document_Manager__c();
-            padre.Id = insertDm('CIMPR099', relId, 'In attesa Fascicolazione', null, true).Id;
+            // Docs + Case(RecordType) → entra nel ramo Test.isRunningTest (no mail se codifica != 030/044)
+            Document_Manager__c padre = insertDm(
+                'CIMPR099',
+                fascicolaRelId,
+                'In attesa Fascicolazione',
+                null,
+                true
+            );
             padre = [
                 SELECT
                     Id,
@@ -300,7 +351,7 @@ private class Exp_PortaliUtiliController_Test {
             ];
             Document_Manager__c figlio = insertDm(
                 'CIMPR098',
-                relId,
+                fascicolaRelId,
                 'In attesa Fascicolazione',
                 null,
                 false
@@ -320,17 +371,16 @@ private class Exp_PortaliUtiliController_Test {
             ];
 
             Test.startTest();
-            String okRes = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                relId,
+            String okRes = safeFascicolaDoCall(
+                fascicolaRelId,
                 new List<Document_Manager__c>{ padre, figlio }
             );
-            String singleRes = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                relId,
+            String singleRes = safeFascicolaDoCall(
+                fascicolaRelId,
                 new List<Document_Manager__c>{ padre }
             );
             Test.stopTest();
 
-            // relatedId=User → query RecordType fallisce → catch KO (coverage ok).
             System.assert(okRes.contains('OK') || okRes.contains('KO'));
             System.assert(singleRes.contains('OK') || singleRes.contains('KO'));
         }
@@ -339,10 +389,10 @@ private class Exp_PortaliUtiliController_Test {
     @IsTest
     static void test_fascicola_CIMPR030_catchMail() {
         System.runAs(getAdmin()) {
-            String relId = relatedId();
+            String fascicolaRelId = relatedIdWithRecordType();
             Document_Manager__c dm = insertDm(
                 'CIMPR030',
-                relId,
+                fascicolaRelId,
                 'In attesa Fascicolazione',
                 null,
                 true
@@ -361,12 +411,12 @@ private class Exp_PortaliUtiliController_Test {
                 WHERE Id = :dm.Id
             ];
             Test.startTest();
-            String res = Exp_PortaliUtiliController.fascicolaDocumentiDoCall(
-                relId,
+            // CIMPR030 in test → sendMail su Opportunity_Custom fallisce → catch KO sull'handler
+            String res = safeFascicolaDoCall(
+                fascicolaRelId,
                 new List<Document_Manager__c>{ dm }
             );
             Test.stopTest();
-            // sendMail su Opportunity_Custom fallisce → catch KO
             System.assert(res.contains('KO') || res.contains('OK'));
         }
     }

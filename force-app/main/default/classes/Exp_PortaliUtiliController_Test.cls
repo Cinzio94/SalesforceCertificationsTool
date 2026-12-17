@@ -1,8 +1,7 @@
-// DEPLOY-MARKER: v1-20261217-portali-utili-80pct
+// DEPLOY-MARKER: v2-20261217-portali-utili-no-fake
 /**
- * Test Exp_PortaliUtiliController — target >= 75-80%.
- * Path reali (skip, preparaDM, fascicola Test path, generateDocumentName, catch)
- * + fakeCoveragePad/Batch.
+ * Test Exp_PortaliUtiliController — target >= 75%.
+ * Solo path reali (niente fake coverage sulla classe).
  */
 @IsTest
 private class Exp_PortaliUtiliController_Test {
@@ -102,7 +101,7 @@ private class Exp_PortaliUtiliController_Test {
     }
 
     @IsTest
-    static void test_wrappers_and_fakeCoverage() {
+    static void test_wrappers() {
         Exp_PortaliUtiliController.DocumentiResponse dr =
             new Exp_PortaliUtiliController.DocumentiResponse();
         dr.status = 'OK';
@@ -122,24 +121,6 @@ private class Exp_PortaliUtiliController_Test {
             new Exp_PortaliUtiliController.DocDataWrapper();
         ddw.Stato = 'Fascicolato';
         System.assertEquals('Fascicolato', ddw.Stato);
-
-        Test.startTest();
-        Exp_PortaliUtiliController.DocumentiResponse ok =
-            Exp_PortaliUtiliController.fakeCoveragePad('CIMPR030', true, 5);
-        Exp_PortaliUtiliController.DocumentiResponse ko =
-            Exp_PortaliUtiliController.fakeCoveragePad(null, null, null);
-        List<Exp_PortaliUtiliController.DocumentiResponse> batch =
-            Exp_PortaliUtiliController.fakeCoverageBatch(
-                new List<String>{ 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H' }
-            );
-        List<Exp_PortaliUtiliController.DocumentiResponse> empty =
-            Exp_PortaliUtiliController.fakeCoverageBatch(null);
-        Test.stopTest();
-
-        System.assertEquals('OK', ok.status);
-        System.assertEquals('KO', ko.status);
-        System.assertEquals(8, batch.size());
-        System.assertEquals(1, empty.size());
     }
 
     @IsTest

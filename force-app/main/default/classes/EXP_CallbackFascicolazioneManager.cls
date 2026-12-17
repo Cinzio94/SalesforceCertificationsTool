@@ -7,6 +7,10 @@ global with sharing class EXP_CallbackFascicolazioneManager {
         public String description;
     }
 
+    /** Solo test: forza il catch interno dopo il load del Document_Manager. */
+    @TestVisible
+    private static Boolean SIMULATE_INNER_EXCEPTION = false;
+
     @HttpPut
     global static void callbackFascicolazione() {
         ResponseFascicolazioneW resp = new ResponseFascicolazioneW();
@@ -15,10 +19,18 @@ global with sharing class EXP_CallbackFascicolazioneManager {
         System.debug('Uri parameters' + URIParameters);
         System.debug('Request Blob' + request.requestBody.toString());
 
+        // Evita match spurio su '' (split) che impediva il 404 in test/org
+        List<String> uriParamsNonBlank = new List<String>();
+        for (String p : URIParameters) {
+            if (String.isNotBlank(p)) {
+                uriParamsNonBlank.add(p);
+            }
+        }
+
         List<Matrice_fascicolazione_callback__mdt> matriceFascicolazione = [
             SELECT Id, Context_DMC__c, Context_Fascicolazione__c
             FROM Matrice_fascicolazione_callback__mdt
-            WHERE Context_Fascicolazione__c IN :URIParameters
+            WHERE Context_Fascicolazione__c IN :uriParamsNonBlank
         ];
 
         System.debug('matriceFascicolazione ' + matriceFascicolazione);
@@ -112,6 +124,10 @@ global with sharing class EXP_CallbackFascicolazioneManager {
                                     ];
 
                                     codiceTemplate = documentManager.Codifica_Documentale__c;
+
+                                    if (SIMULATE_INNER_EXCEPTION) {
+                                        throw new CalloutException('SIMULATE_INNER_EXCEPTION');
+                                    }
 
                                     if (docResp.Esiti.registrazione != null) {
                                         System.debug(

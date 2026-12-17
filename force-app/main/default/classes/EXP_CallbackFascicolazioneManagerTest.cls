@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v7-20261217-callback-fasc-76pct
+// DEPLOY-MARKER: v8-20261217-callback-fasc-76pct
 /**
  * Test EXP_CallbackFascicolazioneManager — target ~75-80%.
- * v7: +URI corto (catch generico), +Fascicolazione OK senza registrazione, +ping response.
+ * v8: catch interno (SIMULATE_INNER_EXCEPTION) + 404 reale (no match su '').
  */
 @IsTest
 private class EXP_CallbackFascicolazioneManagerTest {
@@ -696,8 +696,112 @@ private class EXP_CallbackFascicolazioneManagerTest {
             EXP_CallbackFascicolazioneManager.callbackFascicolazione();
             Test.stopTest();
             System.assertNotEquals(null, RestContext.response.responseBody);
-            // Se CMDT blank matcha '', può non essere 404: basta che la response sia scritta
-            System.assert(RestContext.response.responseBody.toString().length() > 0);
+            System.assert(
+                RestContext.response.responseBody.toString().contains('404'),
+                RestContext.response.responseBody.toString()
+            );
+        }
+    }
+
+    @IsTest
+    static void test_innerCatch_causaleRegistrazione() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            EXP_CallbackFascicolazioneManager.SIMULATE_INNER_EXCEPTION = true;
+            try {
+                setupRest(
+                    mat.Context_Fascicolazione__c,
+                    dm.Id,
+                    'gidInner1',
+                    jsonRegistrazioneError('causale da registrazione'),
+                    false
+                );
+                Test.startTest();
+                EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+                Test.stopTest();
+            } finally {
+                EXP_CallbackFascicolazioneManager.SIMULATE_INNER_EXCEPTION = false;
+            }
+            Document_Manager__c r = [
+                SELECT Stato__c, Causale_Errore__c FROM Document_Manager__c WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Errore Fascicolazione', r.Stato__c);
+            System.assert(
+                r.Causale_Errore__c != null && r.Causale_Errore__c.contains('causale da registrazione'),
+                r.Causale_Errore__c
+            );
+        }
+    }
+
+    @IsTest
+    static void test_innerCatch_causaleFascicolazione() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            EXP_CallbackFascicolazioneManager.SIMULATE_INNER_EXCEPTION = true;
+            try {
+                setupRest(
+                    mat.Context_Fascicolazione__c,
+                    dm.Id,
+                    'gidInner2',
+                    jsonFascicolazioneError('causale da fascicolazione'),
+                    false
+                );
+                Test.startTest();
+                EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+                Test.stopTest();
+            } finally {
+                EXP_CallbackFascicolazioneManager.SIMULATE_INNER_EXCEPTION = false;
+            }
+            Document_Manager__c r = [
+                SELECT Stato__c, Causale_Errore__c FROM Document_Manager__c WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Errore Fascicolazione', r.Stato__c);
+            System.assert(
+                r.Causale_Errore__c != null && r.Causale_Errore__c.contains('causale da fascicolazione'),
+                r.Causale_Errore__c
+            );
+        }
+    }
+
+    @IsTest
+    static void test_innerCatch_causaleDefault() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+            EXP_CallbackFascicolazioneManager.SIMULATE_INNER_EXCEPTION = true;
+            try {
+                setupRest(
+                    mat.Context_Fascicolazione__c,
+                    dm.Id,
+                    'gidInner3',
+                    jsonEsitiVuoti(),
+                    false
+                );
+                Test.startTest();
+                EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+                Test.stopTest();
+            } finally {
+                EXP_CallbackFascicolazioneManager.SIMULATE_INNER_EXCEPTION = false;
+            }
+            Document_Manager__c r = [
+                SELECT Stato__c, Causale_Errore__c FROM Document_Manager__c WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Errore Fascicolazione', r.Stato__c);
+            System.assertEquals('Errore non specificato', r.Causale_Errore__c);
         }
     }
 

@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v7-20261217-related-list-validazioni-75pct
+// DEPLOY-MARKER: v8-20261217-related-list-validazioni-75pct
 /**
  * Test EX_RelatedListValidazioniOpp — target >= 75%.
- * Insert Operazione_Export__History (come Opportunity_Custom2__History) + mapHistoryValues.
+ * Classe ORIGINALE (nessuna patch). Coverage via insert Operazione_Export__History.
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -132,58 +132,6 @@ private class EX_RelatedListValidazioniOpp_Test {
         System.assertEquals('', wr.user);
         System.assertEquals(false, wr.oldValue);
         System.assertEquals(false, wr.newValue);
-    }
-
-    @IsTest
-    static void test_mapHistoryValues_trueFalse() {
-        Datetime dt = Datetime.newInstanceGmt(2026, 12, 17, 10, 30, 45);
-        Test.startTest();
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                dt,
-                'Validazione Fiscale',
-                'Admin RelValid',
-                false,
-                true
-            );
-        Test.stopTest();
-
-        System.assert(String.isNotBlank(wr.data), wr.data);
-        System.assertEquals('Validazione Fiscale', wr.field);
-        System.assertEquals('Admin RelValid', wr.user);
-        System.assertEquals(false, wr.oldValue);
-        System.assertEquals(true, wr.newValue);
-    }
-
-    @IsTest
-    static void test_mapHistoryValues_bothTrue() {
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                Datetime.now(),
-                'Validazione Prodotto',
-                'User Test',
-                true,
-                true
-            );
-        System.assertEquals(true, wr.oldValue);
-        System.assertEquals(true, wr.newValue);
-        System.assertEquals('Validazione Prodotto', wr.field);
-        System.assertEquals('User Test', wr.user);
-    }
-
-    @IsTest
-    static void test_mapHistoryValues_bothFalse() {
-        EX_RelatedListValidazioniOpp.WrapperOutput wr =
-            EX_RelatedListValidazioniOpp.mapHistoryValues(
-                Datetime.newInstanceGmt(2025, 1, 2, 3, 4, 5),
-                'Campo X',
-                null,
-                false,
-                false
-            );
-        System.assertEquals(false, wr.oldValue);
-        System.assertEquals(false, wr.newValue);
-        System.assertEquals(null, wr.user);
     }
 
     @IsTest

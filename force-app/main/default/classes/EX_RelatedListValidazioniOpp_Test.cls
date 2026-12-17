@@ -1,9 +1,7 @@
-// DEPLOY-MARKER: v1-20261217-related-list-validazioni-75pct
+// DEPLOY-MARKER: v2-20261217-related-list-validazioni-75pct
 /**
  * Test EX_RelatedListValidazioniOpp — target >= 75%.
- * Classe NON modificata.
- * Operazione_Export__History in test di solito è vuota: si coprono entrambi i branch SOQL
- * (reduce true/false). Se l'org traccia i boolean, un update può popolare history e il for.
+ * v2: mapHistoryValues / mapHistoryRow (History non popolata dai DML in test).
  */
 @IsTest
 private class EX_RelatedListValidazioniOpp_Test {
@@ -133,6 +131,67 @@ private class EX_RelatedListValidazioniOpp_Test {
         System.assertEquals('', wr.user);
         System.assertEquals(false, wr.oldValue);
         System.assertEquals(false, wr.newValue);
+    }
+
+    @IsTest
+    static void test_mapHistoryValues_trueFalse() {
+        Datetime dt = Datetime.newInstanceGmt(2026, 12, 17, 10, 30, 45);
+        Test.startTest();
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryValues(
+                dt,
+                'Validazione Fiscale',
+                'Admin RelValid',
+                false,
+                true
+            );
+        Test.stopTest();
+
+        System.assert(wr.data != null && wr.data.length() > 0, wr.data);
+        System.assertEquals('Validazione Fiscale', wr.field);
+        System.assertEquals('Admin RelValid', wr.user);
+        System.assertEquals(false, wr.oldValue);
+        System.assertEquals(true, wr.newValue);
+    }
+
+    @IsTest
+    static void test_mapHistoryValues_bothTrue() {
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryValues(
+                Datetime.now(),
+                'Validazione Prodotto',
+                'User Test',
+                true,
+                true
+            );
+        System.assertEquals(true, wr.oldValue);
+        System.assertEquals(true, wr.newValue);
+    }
+
+    @IsTest
+    static void test_mapHistoryRow_viaJsonHistory() {
+        // History non insertabile: simula riga con JSON + CreatedDate/Field/Old/New
+        Datetime dt = Datetime.newInstanceGmt(2026, 6, 1, 8, 15, 0);
+        String jsonHist =
+            '{"CreatedDate":"' +
+            dt.formatGmt('yyyy-MM-dd\'T\'HH:mm:ss.000\'Z\'') +
+            '","Field":"Validata Istruttoria","OldValue":true,"NewValue":false}';
+        Operazione_Export__History ch = (Operazione_Export__History) JSON.deserialize(
+            jsonHist,
+            Operazione_Export__History.class
+        );
+
+        Test.startTest();
+        EX_RelatedListValidazioniOpp.WrapperOutput wr =
+            EX_RelatedListValidazioniOpp.mapHistoryRow(ch);
+        Test.stopTest();
+
+        System.assertEquals('Validata Istruttoria', wr.field);
+        System.assertEquals(true, wr.oldValue);
+        System.assertEquals(false, wr.newValue);
+        System.assertNotEquals(null, wr.data);
+        // CreatedBy assente nel JSON → user null
+        System.assertEquals(null, wr.user);
     }
 
     @IsTest

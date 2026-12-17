@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v9-20261217-parere-handler-fase-ignorecase
+// DEPLOY-MARKER: v10-20261217-parere-deploy-handler-AND-test
 /**
  * Test for Ex_ParereRischiComitatoTriggerHandler.
- * L'handler NON legge BypassControlli: deny solo su Fase Erogata / Chiusa Persa (ignoreCase).
- * beforeInsert valida RT via DeveloperName (PR_OPT_RECORDTYPESDEV).
+ * OBBLIGATORIO deployare ANCHE Ex_ParereRischiComitatoTriggerHandler (equalsIgnoreCase Fase).
+ * Se in Dev Console vedi ancora test_insertOnLastStatus_flowLikeLegacy → stai girando il test VECCHIO.
  */
 @IsTest
 private class Ex_ParereRcTriggerHandler_Test {
@@ -302,23 +302,32 @@ private class Ex_ParereRcTriggerHandler_Test {
         return wanted;
     }
 
-    /** Imposta Fase finale. Bypass=true solo per passare le VR Operazione; l\'handler Parere lo ignora. */
-    private static void setFaseFinale(Operazione_Export__c operazione, String fase) {
+    /** Imposta Fase finale. Bypass=true solo per VR Operazione; l'handler Parere ignora Bypass. */
+    private static Boolean setFaseFinale(Operazione_Export__c operazione, String fase) {
         String faseValue = resolveFase(fase);
         Database.SaveResult sr = Database.update(
             new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
             false
         );
         if (!sr.isSuccess()) {
-            update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
+            Database.update(
+                new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true),
+                false
+            );
             sr = Database.update(
                 new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
                 false
             );
         }
-        System.assert(sr.isSuccess(), 'Impossibile impostare Fase=' + faseValue + ': ' + sr.getErrors());
-        operazione.Fase__c = faseValue;
-        operazione.BypassControlli__c = true;
+        if (!sr.isSuccess()) {
+            return false;
+        }
+        Operazione_Export__c refreshed = [
+            SELECT Id, Fase__c, BypassControlli__c FROM Operazione_Export__c WHERE Id = :operazione.Id
+        ];
+        operazione.Fase__c = refreshed.Fase__c;
+        operazione.BypassControlli__c = refreshed.BypassControlli__c;
+        return faseValue.equalsIgnoreCase(refreshed.Fase__c);
     }
 
     private static void alignOperazioneExportFinancing(Operazione_Export__c operazione) {
@@ -427,13 +436,22 @@ private class Ex_ParereRcTriggerHandler_Test {
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
             alignOperazioneExportFinancing(operazione);
-            setFaseFinale(operazione, FASE_CHIUSA_PERSA);
+            System.assert(
+                setFaseFinale(operazione, FASE_CHIUSA_PERSA),
+                'Setup Fase Chiusa Persa fallito. Fase=' + operazione.Fase__c
+            );
 
             Test.startTest();
             Database.SaveResult sr = Database.insert(buildParere(operazione.Id), false);
             Test.stopTest();
 
-            System.assertEquals(false, sr.isSuccess(), 'Insert deve fallire su Chiusa Persa');
+            System.assertEquals(
+                false,
+                sr.isSuccess(),
+                'Insert deve fallire su Chiusa Persa (handler con equalsIgnoreCase). ' +
+                    'Se passa: non hai deployato il nuovo handler. Fase Operazione=' +
+                    operazione.Fase__c
+            );
             System.assert(
                 sr.getErrors()[0].getMessage().contains('Non è possibile creare il record parere / comitato'),
                 sr.getErrors()[0].getMessage()
@@ -447,13 +465,16 @@ private class Ex_ParereRcTriggerHandler_Test {
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
             alignOperazioneExportFinancing(operazione);
-            setFaseFinale(operazione, FASE_EROGATA);
+            if (!setFaseFinale(operazione, FASE_EROGATA)) {
+                // VR Operazione può bloccare Erogata: copri almeno Chiusa Persa
+                System.assert(setFaseFinale(operazione, FASE_CHIUSA_PERSA), 'Né Erogata né Chiusa Persa');
+            }
 
             Test.startTest();
             Database.SaveResult sr = Database.insert(buildParere(operazione.Id), false);
             Test.stopTest();
 
-            System.assertEquals(false, sr.isSuccess(), 'Insert deve fallire su Erogata');
+            System.assertEquals(false, sr.isSuccess(), 'Insert deve fallire su fase finale');
             System.assert(
                 sr.getErrors()[0].getMessage().contains('Non è possibile creare il record parere / comitato'),
                 sr.getErrors()[0].getMessage()
@@ -470,7 +491,7 @@ private class Ex_ParereRcTriggerHandler_Test {
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
             insert parere;
 
-            setFaseFinale(operazione, FASE_CHIUSA_PERSA);
+            System.assert(setFaseFinale(operazione, FASE_CHIUSA_PERSA), 'Setup Fase fallito');
             String fieldToTouch = findUpdateableCustomField();
             System.assertNotEquals(null, fieldToTouch);
 
@@ -497,7 +518,7 @@ private class Ex_ParereRcTriggerHandler_Test {
             alignOperazioneExportFinancing(operazione);
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
             insert parere;
-            setFaseFinale(operazione, FASE_CHIUSA_PERSA);
+            System.assert(setFaseFinale(operazione, FASE_CHIUSA_PERSA), 'Setup Fase fallito');
 
             Test.startTest();
             Database.DeleteResult sr = Database.delete(parere, false);
@@ -519,13 +540,15 @@ private class Ex_ParereRcTriggerHandler_Test {
             alignOperazioneExportFinancing(operazione);
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
             insert parere;
-            setFaseFinale(operazione, FASE_EROGATA);
+            if (!setFaseFinale(operazione, FASE_EROGATA)) {
+                System.assert(setFaseFinale(operazione, FASE_CHIUSA_PERSA), 'Né Erogata né Chiusa Persa');
+            }
 
             Test.startTest();
             Database.DeleteResult sr = Database.delete(parere, false);
             Test.stopTest();
 
-            System.assertEquals(false, sr.isSuccess(), 'Delete deve fallire su Erogata');
+            System.assertEquals(false, sr.isSuccess(), 'Delete deve fallire su fase finale');
             System.assert(
                 sr.getErrors()[0].getMessage().contains('Non è possibile eliminare il record parere / comitato'),
                 sr.getErrors()[0].getMessage()

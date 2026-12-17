@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v2-20261217-tranche-handler-75pct
+// DEPLOY-MARKER: v3-20261217-tranche-handler-75pct
 /**
  * Test EX_CdpTriggerTrancheHandler — target >= 75%.
- * Handler NON modificato: instance via Type.newInstance(), metodi pubblici diretti.
+ * Handler NON modificato: instance via JSON.deserialize (costruttore privato).
  * denyUpdate / onAfterUpdate: DML su Tranche (serve Trigger.oldMap).
  */
 @IsTest
@@ -191,9 +191,15 @@ private class EX_CdpTriggerTrancheHandler_Test {
         ];
     }
 
-    /** Costruttore privato: Type.newInstance bypassa senza toccare l'handler. */
+    /**
+     * Costruttore privato: JSON.deserialize crea l'istanza senza new / Type.newInstance
+     * (Type.newInstance fallisce: "does not have a no-arg constructor").
+     */
     private static EX_CdpTriggerTrancheHandler handler() {
-        return (EX_CdpTriggerTrancheHandler) Type.forName('EX_CdpTriggerTrancheHandler').newInstance();
+        return (EX_CdpTriggerTrancheHandler) JSON.deserialize(
+            '{}',
+            EX_CdpTriggerTrancheHandler.class
+        );
     }
 
     // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――

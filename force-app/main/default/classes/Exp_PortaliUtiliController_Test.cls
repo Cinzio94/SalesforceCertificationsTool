@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v10-20261217-portali-utili-no-dmc-name
+// DEPLOY-MARKER: v11-20261217-portali-utili-fix-mixed-dml
 /**
  * Test Exp_PortaliUtiliController — target >= 75%.
- * Base dati = Operazione_Export. Document_Manager_Config__c.Name non scrivibile.
+ * Base Operazione_Export. Feature_Toggle dentro runAs (no MIXED_DML).
  * Handler originale NON modificato — deploy SOLO questa test class.
  */
 @IsTest
@@ -22,12 +22,7 @@ private class Exp_PortaliUtiliController_Test {
 
     @TestSetup
     static void makeData() {
-        // Evita flow "Notifica Account CDP Imprese Pianificazione"
-        insert new Feature_Toggle__c(
-            SetupOwnerId = UserInfo.getOrganizationId(),
-            Skip_Triggers__c = true
-        );
-
+        // 1) Solo setup objects (User / PSA) — niente Feature_Toggle qui (MIXED_DML)
         Profile adminProfile = [SELECT Id FROM Profile WHERE Name = 'System Administrator' LIMIT 1];
         UserRole ur = [SELECT Id FROM UserRole WHERE PortalType = 'None' LIMIT 1];
         User adminUser = new User(
@@ -52,7 +47,13 @@ private class Exp_PortaliUtiliController_Test {
             insert new PermissionSetAssignment(PermissionSetId = psList[0].Id, AssigneeId = adminUser.Id);
         }
 
+        // 2) Non-setup (+ Feature_Toggle) dentro runAs → evita MIXED_DML
         System.runAs(adminUser) {
+            insert new Feature_Toggle__c(
+                SetupOwnerId = UserInfo.getOrganizationId(),
+                Skip_Triggers__c = true
+            );
+
             Integer stringLength = 6;
             Double minVal = Math.pow(10, stringLength - 1);
             Double maxVal = Math.pow(10, stringLength) - 1;

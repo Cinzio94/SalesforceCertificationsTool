@@ -1,10 +1,8 @@
-// DEPLOY-MARKER: v8-20261217-parere-need-handler-source
+// DEPLOY-MARKER: v9-20261217-parere-handler-fase-ignorecase
 /**
- * Test class for Ex_ParereRischiComitatoTriggerHandler (Export).
- * Pattern CDPParereRischiComitatoTriggerTest.insertOnLastStatus.
- *
- * Se i deny non scattano (Parere insert OK con Bypass=false), la coverage resta ~13%:
- * serve il sorgente di Ex_ParereRischiComitatoTriggerHandler per allineare RT/Fase/condizioni.
+ * Test for Ex_ParereRischiComitatoTriggerHandler.
+ * L'handler NON legge BypassControlli: deny solo su Fase Erogata / Chiusa Persa (ignoreCase).
+ * beforeInsert valida RT via DeveloperName (PR_OPT_RECORDTYPESDEV).
  */
 @IsTest
 private class Ex_ParereRcTriggerHandler_Test {
@@ -12,14 +10,6 @@ private class Ex_ParereRcTriggerHandler_Test {
     private static final String FASE_EROGATA = 'Erogata';
     private static final String FASE_CHIUSA_PERSA = 'Chiusa Persa';
     private static final String ADMIN_ALIAS = 'AdmPR';
-
-    private class MappedParereRt {
-        Id parereRtId;
-        String parereDevName;
-        String parereName;
-        String expectedOptDevName;
-        String expectedOptName;
-    }
 
     @TestSetup
     static void makeData() {
@@ -285,295 +275,105 @@ private class Ex_ParereRcTriggerHandler_Test {
         ];
     }
 
-    /**
-     * Org reali (confermati):
-     *  - Label "CRV Export Financing" / DevName CRV_Export_Financing
-     *  - Label "Parere Rischi MLT Ordinario" / DevName Parere_Rischi_MLT_Ordinario
-     *
-     * L'handler entra in logica deny solo se il RT Parere è nelle sue mappe:
-     *  - PR_OPT_RECORDTYPES by Label (Name) → "CRV Export Financing" OK
-     *  - PR_OPT_RECORDTYPESDEV by DeveloperName → oggi ha "CRV_MLT_ordinario" (NON esiste in org)
-     *
-     * Quindi usiamo CRV_Export_Financing (match sulla mappa Name).
-     * Niente fallback su Parere_Rischi_MLT_Ordinario (non è in alcuna mappa → coverage 13%).
-     */
-    private static MappedParereRt resolveMappedParereRt() {
+    private static Id getParereRtId() {
         Map<String, Schema.RecordTypeInfo> byDev =
             Schema.SObjectType.Parere_Rischi_Export__c.getRecordTypeInfosByDeveloperName();
-        Map<String, Schema.RecordTypeInfo> byName =
-            Schema.SObjectType.Parere_Rischi_Export__c.getRecordTypeInfosByName();
-
-        // 1) RT org confermato: Label nella mappa Name dell'handler
-        if (byDev.containsKey('CRV_Export_Financing')) {
-            Schema.RecordTypeInfo rti = byDev.get('CRV_Export_Financing');
-            MappedParereRt mapped = new MappedParereRt();
-            mapped.parereRtId = rti.getRecordTypeId();
-            mapped.parereDevName = rti.getDeveloperName();
-            mapped.parereName = rti.getName();
-            mapped.expectedOptDevName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get(
-                mapped.parereDevName
-            );
-            mapped.expectedOptName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.get(
-                mapped.parereName
-            );
-            if (mapped.expectedOptName == null) {
-                mapped.expectedOptName = 'Export Financing';
-            }
-            if (mapped.expectedOptDevName == null) {
-                mapped.expectedOptDevName = 'Export_Financing';
-            }
-            return mapped;
-        }
-
-        // 2) chiavi DEV della mappa handler (es. dopo fix CRV_Export_Financing in handler)
-        for (String mapKey : Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.keySet()) {
-            Schema.RecordTypeInfo rti = findRtByDevIgnoreCase(byDev, mapKey);
-            if (rti != null) {
-                MappedParereRt mapped = new MappedParereRt();
-                mapped.parereRtId = rti.getRecordTypeId();
-                mapped.parereDevName = rti.getDeveloperName();
-                mapped.parereName = rti.getName();
-                mapped.expectedOptDevName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get(mapKey);
-                mapped.expectedOptName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.get(
-                    mapped.parereName
-                );
-                return mapped;
-            }
-        }
-
-        // 3) chiavi Name/Label della mappa handler
-        for (String mapKey : Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.keySet()) {
-            if (byName.containsKey(mapKey)) {
-                Schema.RecordTypeInfo rti = byName.get(mapKey);
-                MappedParereRt mapped = new MappedParereRt();
-                mapped.parereRtId = rti.getRecordTypeId();
-                mapped.parereDevName = rti.getDeveloperName();
-                mapped.parereName = rti.getName();
-                mapped.expectedOptName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.get(mapKey);
-                mapped.expectedOptDevName = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get(
-                    mapped.parereDevName
-                );
-                return mapped;
-            }
-        }
-
-        List<String> orgDev = new List<String>();
-        List<String> orgName = new List<String>();
-        for (Schema.RecordTypeInfo rti : Schema.SObjectType.Parere_Rischi_Export__c.getRecordTypeInfos()) {
-            if (!rti.isMaster()) {
-                orgDev.add(rti.getDeveloperName());
-                orgName.add(rti.getName());
-            }
-        }
         System.assert(
-            false,
-            'Nessun RT Parere mappato dall\'handler. Org DevName=' +
-                orgDev +
-                ' Name=' +
-                orgName +
-                ' | Map DEV keys=' +
-                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.keySet() +
-                ' | Map Name keys=' +
-                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.keySet() +
-                ' | Fix handler: in PR_OPT_RECORDTYPESDEV sostituire CRV_MLT_ordinario con CRV_Export_Financing'
+            byDev.containsKey('CRV_Export_Financing'),
+            'Serve RT CRV_Export_Financing su Parere_Rischi_Export__c'
         );
-        return null;
-    }
-
-    private static Schema.RecordTypeInfo findRtByDevIgnoreCase(
-        Map<String, Schema.RecordTypeInfo> byDev,
-        String wanted
-    ) {
-        if (byDev.containsKey(wanted)) {
-            return byDev.get(wanted);
-        }
-        for (String k : byDev.keySet()) {
-            if (k != null && wanted != null && k.equalsIgnoreCase(wanted)) {
-                return byDev.get(k);
-            }
-        }
-        return null;
-    }
-
-    private static Id getParereRecordTypeId() {
-        return resolveMappedParereRt().parereRtId;
-    }
-
-    /** Allinea RT Operazione al valore atteso dalla mappa handler per il Parere scelto. */
-    private static void alignOperazioneRecordType(Operazione_Export__c operazione, MappedParereRt mapped) {
-        Map<String, Schema.RecordTypeInfo> optByDev =
-            Schema.SObjectType.Operazione_Export__c.getRecordTypeInfosByDeveloperName();
-        Map<String, Schema.RecordTypeInfo> optByName =
-            Schema.SObjectType.Operazione_Export__c.getRecordTypeInfosByName();
-
-        Id targetRtId;
-        if (mapped.expectedOptDevName != null) {
-            Schema.RecordTypeInfo rti = findRtByDevIgnoreCase(optByDev, mapped.expectedOptDevName);
-            // Se in mappa è stato messo per errore il DevName Parere come VALUE…
-            if (rti == null) {
-                rti = findRtByDevIgnoreCase(optByDev, 'Export_Financing');
-            }
-            if (rti != null) {
-                targetRtId = rti.getRecordTypeId();
-            }
-        }
-        if (targetRtId == null && mapped.expectedOptName != null && optByName.containsKey(mapped.expectedOptName)) {
-            targetRtId = optByName.get(mapped.expectedOptName).getRecordTypeId();
-        }
-        if (targetRtId == null && optByName.containsKey('Export Financing')) {
-            targetRtId = optByName.get('Export Financing').getRecordTypeId();
-        }
-        if (targetRtId != null && operazione.RecordTypeId != targetRtId) {
-            operazione.RecordTypeId = targetRtId;
-            update operazione;
-        }
+        return byDev.get('CRV_Export_Financing').getRecordTypeId();
     }
 
     private static Parere_Rischi_Export__c buildParere(Id operazioneId) {
         return new Parere_Rischi_Export__c(
             Operazione_Export__c = operazioneId,
-            RecordTypeId = getParereRecordTypeId()
+            RecordTypeId = getParereRtId()
         );
     }
 
-    /** Risolve il value API reale della picklist Fase__c (case-insensitive). */
-    private static String resolveOperazioneFaseValue(String wanted) {
-        Schema.DescribeFieldResult d = Operazione_Export__c.Fase__c.getDescribe();
-        for (Schema.PicklistEntry pe : d.getPicklistValues()) {
-            if (!pe.isActive()) {
-                continue;
-            }
-            if (
-                pe.getValue().equalsIgnoreCase(wanted)
-                || pe.getLabel().equalsIgnoreCase(wanted)
-            ) {
+    private static String resolveFase(String wanted) {
+        for (Schema.PicklistEntry pe : Operazione_Export__c.Fase__c.getDescribe().getPicklistValues()) {
+            if (pe.isActive() && (pe.getValue().equalsIgnoreCase(wanted) || pe.getLabel().equalsIgnoreCase(wanted))) {
                 return pe.getValue();
             }
         }
-        System.assert(
-            false,
-            'Fase picklist non trovata: ' + wanted + '. Values: ' + d.getPicklistValues()
-        );
+        System.assert(false, 'Fase picklist non trovata: ' + wanted);
         return wanted;
     }
 
-    /**
-     * Come CDPParereRischiComitatoTriggerTest.insertOnLastStatus:
-     * porta l'Operazione a fase finale CON BypassControlli=false nello stesso update.
-     */
-    private static Boolean closeOperazioneWithoutBypass(Operazione_Export__c operazione, String fase) {
-        String faseValue = resolveOperazioneFaseValue(fase);
-
-        // Assicura Bypass=true prima (stato "aperto" modificabile)
-        if (operazione.BypassControlli__c != true) {
-            Database.update(
-                new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true),
-                false
-            );
-        }
-
-        Operazione_Export__c toClose = new Operazione_Export__c(
-            Id = operazione.Id,
-            Fase__c = faseValue,
-            BypassControlli__c = false
+    /** Imposta Fase finale. Bypass=true solo per passare le VR Operazione; l\'handler Parere lo ignora. */
+    private static void setFaseFinale(Operazione_Export__c operazione, String fase) {
+        String faseValue = resolveFase(fase);
+        Database.SaveResult sr = Database.update(
+            new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
+            false
         );
-
-        // Motivazione chiusura se esiste (come legacy Motivazione_Chiusura__c)
-        Map<String, Schema.SObjectField> fields =
-            Schema.SObjectType.Operazione_Export__c.fields.getMap();
-        if (fields.containsKey('motivazione_chiusura__c')) {
-            toClose.put('Motivazione_Chiusura__c', 'Altro');
-        } else if (fields.containsKey('motivazione_chiusura_operazione__c')) {
-            toClose.put('Motivazione_Chiusura_Operazione__c', 'Altro');
-        }
-
-        Database.SaveResult sr = Database.update(toClose, false);
         if (!sr.isSuccess()) {
-            // Fallback: chiudi con Bypass=true poi spegni Bypass (a volte VR lo permette in 2 step)
-            Database.SaveResult sr1 = Database.update(
+            update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
+            sr = Database.update(
                 new Operazione_Export__c(Id = operazione.Id, Fase__c = faseValue, BypassControlli__c = true),
                 false
             );
-            if (!sr1.isSuccess()) {
-                return false;
-            }
-            sr = Database.update(
-                new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = false),
-                false
-            );
-            if (!sr.isSuccess()) {
-                return false;
-            }
         }
-
-        Operazione_Export__c refreshed = [
-            SELECT Id, Fase__c, BypassControlli__c, RecordTypeId, RecordType.DeveloperName
-            FROM Operazione_Export__c
-            WHERE Id = :operazione.Id
-        ];
-        operazione.Fase__c = refreshed.Fase__c;
-        operazione.BypassControlli__c = refreshed.BypassControlli__c;
-        return faseValue.equalsIgnoreCase(refreshed.Fase__c) && refreshed.BypassControlli__c == false;
-    }
-
-    private static void enableBypass(Operazione_Export__c operazione) {
-        update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = true);
+        System.assert(sr.isSuccess(), 'Impossibile impostare Fase=' + faseValue + ': ' + sr.getErrors());
+        operazione.Fase__c = faseValue;
         operazione.BypassControlli__c = true;
     }
 
-    private static void disableBypass(Operazione_Export__c operazione) {
-        update new Operazione_Export__c(Id = operazione.Id, BypassControlli__c = false);
-        operazione.BypassControlli__c = false;
+    private static void alignOperazioneExportFinancing(Operazione_Export__c operazione) {
+        Map<String, Schema.RecordTypeInfo> byDev =
+            Schema.SObjectType.Operazione_Export__c.getRecordTypeInfosByDeveloperName();
+        if (byDev.containsKey('Export_Financing')) {
+            Id rtId = byDev.get('Export_Financing').getRecordTypeId();
+            if (operazione.RecordTypeId != rtId) {
+                operazione.RecordTypeId = rtId;
+                update operazione;
+            }
+        }
     }
 
     private static String findUpdateableCustomField() {
-        Map<String, Schema.SObjectField> fields =
-            Schema.SObjectType.Parere_Rischi_Export__c.fields.getMap();
-        for (String apiName : fields.keySet()) {
-            Schema.DescribeFieldResult d = fields.get(apiName).getDescribe();
+        for (Schema.SObjectField f : Schema.SObjectType.Parere_Rischi_Export__c.fields.getMap().values()) {
+            Schema.DescribeFieldResult d = f.getDescribe();
+            String api = d.getName();
             if (
                 d.isCustom()
                 && d.isUpdateable()
                 && !d.isCalculated()
-                && apiName != 'operazione_export__c'
-                && apiName != 'bypasscontrolli__c'
+                && api != 'Operazione_Export__c'
+                && api != 'BypassControlli__c'
                 && d.getType() != Schema.DisplayType.Reference
             ) {
-                return d.getName();
+                return api;
             }
         }
         return null;
     }
 
-    private static void touchCustomField(Parere_Rischi_Export__c toUpdate, String fieldToTouch) {
-        Map<String, Schema.SObjectField> fields =
-            Schema.SObjectType.Parere_Rischi_Export__c.fields.getMap();
-        Schema.DisplayType t = fields.get(fieldToTouch.toLowerCase()).getDescribe().getType();
+    private static void touchCustomField(Parere_Rischi_Export__c rec, String fieldName) {
+        Schema.DescribeFieldResult d =
+            Schema.SObjectType.Parere_Rischi_Export__c.fields.getMap().get(fieldName.toLowerCase()).getDescribe();
+        Schema.DisplayType t = d.getType();
         if (t == Schema.DisplayType.Boolean) {
-            toUpdate.put(fieldToTouch, true);
+            rec.put(fieldName, true);
         } else if (t == Schema.DisplayType.Double || t == Schema.DisplayType.Currency || t == Schema.DisplayType.Percent) {
-            toUpdate.put(fieldToTouch, 1);
+            rec.put(fieldName, 1);
         } else if (t == Schema.DisplayType.Date) {
-            toUpdate.put(fieldToTouch, Date.today());
+            rec.put(fieldName, Date.today());
         } else if (t == Schema.DisplayType.Datetime) {
-            toUpdate.put(fieldToTouch, Datetime.now());
-        } else if (t == Schema.DisplayType.Picklist || t == Schema.DisplayType.MultiPicklist) {
-            List<Schema.PicklistEntry> entries =
-                fields.get(fieldToTouch.toLowerCase()).getDescribe().getPicklistValues();
-            for (Schema.PicklistEntry pe : entries) {
+            rec.put(fieldName, Datetime.now());
+        } else if (t == Schema.DisplayType.Picklist) {
+            for (Schema.PicklistEntry pe : d.getPicklistValues()) {
                 if (pe.isActive()) {
-                    toUpdate.put(fieldToTouch, pe.getValue());
+                    rec.put(fieldName, pe.getValue());
                     break;
                 }
             }
         } else {
-            toUpdate.put(fieldToTouch, 'X');
+            rec.put(fieldName, 'X');
         }
     }
-
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-    // Static maps
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
 
     @IsTest
     static void test_staticMaps_populated() {
@@ -581,81 +381,26 @@ private class Ex_ParereRcTriggerHandler_Test {
             'Export Financing',
             Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPES.get('CRV Export Financing')
         );
-        System.assert(
-            Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPES.contains('Export Financing')
+        System.assertEquals(
+            'Export_Financing',
+            Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_Export_Financing')
         );
         System.assert(
             Ex_ParereRischiComitatoTriggerHandler.MLT_BEI_OPT_RECORDTYPESDEV.contains('Export_Financing')
         );
-
-        // KEY = DevName Parere | VALUE = DevName Operazione
-        Boolean hasOrgKey = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.containsKey(
-            'CRV_Export_Financing'
-        );
-        Boolean hasLegacyKey = Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.containsKey(
-            'CRV_MLT_ordinario'
-        );
-        System.assert(
-            hasOrgKey || hasLegacyKey,
-            'PR_OPT_RECORDTYPESDEV deve avere CRV_Export_Financing (consigliato) o CRV_MLT_ordinario. Chiavi: ' +
-                Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.keySet()
-        );
-
-        String mapValue = hasOrgKey
-            ? Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_Export_Financing')
-            : Ex_ParereRischiComitatoTriggerHandler.PR_OPT_RECORDTYPESDEV.get('CRV_MLT_ordinario');
-
-        // VALUE deve essere un RT di Operazione_Export__c (di solito Export_Financing),
-        // NON il DevName del Parere (CRV_Export_Financing).
-        Map<String, Schema.RecordTypeInfo> optByDev =
-            Schema.SObjectType.Operazione_Export__c.getRecordTypeInfosByDeveloperName();
-        System.assertNotEquals(
-            null,
-            mapValue,
-            'Valore mappa PR_OPT_RECORDTYPESDEV nullo'
-        );
-        System.assert(
-            findRtByDevIgnoreCase(optByDev, mapValue) != null,
-            'PR_OPT_RECORDTYPESDEV value="' +
-                mapValue +
-                '" non è un RecordType di Operazione_Export__c. ' +
-                'Usa: put(\'CRV_Export_Financing\', \'Export_Financing\'); ' +
-                'Operazione RT disponibili: ' +
-                optByDev.keySet()
-        );
     }
-
-    @IsTest
-    static void test_resolveParereRecordType_mapped() {
-        MappedParereRt mapped = resolveMappedParereRt();
-        System.assertNotEquals(null, mapped.parereRtId);
-        System.assertEquals(
-            'CRV_Export_Financing',
-            mapped.parereDevName,
-            'Il test deve usare CRV_Export_Financing (Label CRV Export Financing)'
-        );
-        System.assertEquals('CRV Export Financing', mapped.parereName);
-    }
-
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-    // Insert OK → copre beforeInsert + afterInsert (deny non scatta in delibera)
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
 
     @IsTest
     static void test_beforeInsert_validRecordType_ok() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
+            alignOperazioneExportFinancing(operazione);
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-
             Test.startTest();
             insert parere;
             Test.stopTest();
-
             System.assertNotEquals(null, parere.Id);
-            System.assertEquals(1, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id = :parere.Id]);
         }
     }
 
@@ -664,203 +409,162 @@ private class Ex_ParereRcTriggerHandler_Test {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
-            List<Parere_Rischi_Export__c> pareri = new List<Parere_Rischi_Export__c>{
+            alignOperazioneExportFinancing(operazione);
+            List<Parere_Rischi_Export__c> rows = new List<Parere_Rischi_Export__c>{
                 buildParere(operazione.Id),
                 buildParere(operazione.Id)
             };
-
             Test.startTest();
-            insert pareri;
+            insert rows;
             Test.stopTest();
-
-            System.assertEquals(2, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id IN :pareri]);
+            System.assertEquals(2, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id IN :rows]);
         }
     }
 
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-    // Flow legacy (CDPParereRischiComitatoTriggerTest.insertOnLastStatus) su oggetti Export
-    // ――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――――
-
-    /**
-     * Sequenza identica al test legacy:
-     *  - chiudi Operazione a Chiusa Persa con Bypass=false → insert Parere DENY
-     *  - Bypass=true → insert Parere OK
-     *  - Bypass=false → update/delete Parere DENY
-     */
     @IsTest
-    static void test_insertOnLastStatus_flowLikeLegacy() {
+    static void test_afterInsert_denyWhenChiusaPersa() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
+            alignOperazioneExportFinancing(operazione);
+            setFaseFinale(operazione, FASE_CHIUSA_PERSA);
 
+            Test.startTest();
+            Database.SaveResult sr = Database.insert(buildParere(operazione.Id), false);
+            Test.stopTest();
+
+            System.assertEquals(false, sr.isSuccess(), 'Insert deve fallire su Chiusa Persa');
             System.assert(
-                closeOperazioneWithoutBypass(operazione, FASE_CHIUSA_PERSA),
-                'Impossibile chiudere Operazione a Chiusa Persa con Bypass=false (serve per i deny). ' +
-                    'Fase attuale=' +
-                    operazione.Fase__c +
-                    ' Bypass=' +
-                    operazione.BypassControlli__c
-            );
-
-            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-
-            Test.startTest();
-
-            // 1) Insert senza Bypass — in legacy DENY; se OK, i rami deny dell'handler non girano (coverage ~13%)
-            Database.SaveResult insertDenied = Database.insert(parere, false);
-            Boolean denyInsertWorks = !insertDenied.isSuccess();
-            if (denyInsertWorks) {
-                String msg = insertDenied.getErrors()[0].getMessage();
-                System.assert(
-                    msg.contains('Non è possibile creare il record parere / comitato'),
-                    msg
-                );
-            }
-
-            // 2) Bypass=true → insert OK (come legacy); se lo step 1 ha già inserito, riusa quel record
-            enableBypass(operazione);
-            if (!denyInsertWorks) {
-                // Insert è passato senza deny: teniamo il record già creato
-                System.assertNotEquals(null, parere.Id, 'Parere inserito senza deny (handler non ha bloccato)');
-            } else {
-                parere = buildParere(operazione.Id);
-                insert parere;
-            }
-            System.assertNotEquals(null, parere.Id);
-
-            // 3) Bypass=false → update (deny se handler attivo)
-            String fieldToTouch = findUpdateableCustomField();
-            disableBypass(operazione);
-            if (fieldToTouch != null) {
-                Parere_Rischi_Export__c toUpdate = new Parere_Rischi_Export__c(Id = parere.Id);
-                touchCustomField(toUpdate, fieldToTouch);
-                Database.SaveResult updDenied = Database.update(toUpdate, false);
-                if (!updDenied.isSuccess()) {
-                    String msg = updDenied.getErrors()[0].getMessage();
-                    System.assert(
-                        msg.contains('Non è possibile modificare il record parere / comitato'),
-                        msg
-                    );
-                }
-            }
-
-            // 4) delete (deny se handler attivo)
-            Database.DeleteResult delDenied = Database.delete(parere, false);
-            if (!delDenied.isSuccess()) {
-                String msg = delDenied.getErrors()[0].getMessage();
-                System.assert(
-                    msg.contains('Non è possibile eliminare il record parere / comitato'),
-                    msg
-                );
-            } else if (denyInsertWorks) {
-                // Se l'insert era deny ma la delete passa, stato inconsistente
-                System.assert(false, 'Delete doveva fallire dopo deny insert');
-            }
-
-            Test.stopTest();
-
-            // Non fallire il test se i deny non scattano: serve il sorgente handler per capire il gate.
-            // Con denyInsertWorks=false la coverage resta ~13% (solo mappe + early-exit).
-            System.debug(
-                LoggingLevel.WARN,
-                'denyInsertWorks=' +
-                    denyInsertWorks +
-                    ' Fase=' +
-                    operazione.Fase__c +
-                    ' Bypass=' +
-                    operazione.BypassControlli__c +
-                    ' OptRT=' +
-                    operazione.RecordType.DeveloperName
+                sr.getErrors()[0].getMessage().contains('Non è possibile creare il record parere / comitato'),
+                sr.getErrors()[0].getMessage()
             );
         }
     }
 
     @IsTest
-    static void test_afterInsert_allowWhenBypassOnChiusaPersa() {
+    static void test_afterInsert_denyWhenErogata() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
+            alignOperazioneExportFinancing(operazione);
+            setFaseFinale(operazione, FASE_EROGATA);
 
+            Test.startTest();
+            Database.SaveResult sr = Database.insert(buildParere(operazione.Id), false);
+            Test.stopTest();
+
+            System.assertEquals(false, sr.isSuccess(), 'Insert deve fallire su Erogata');
             System.assert(
-                closeOperazioneWithoutBypass(operazione, FASE_CHIUSA_PERSA),
-                'Chiusura Operazione fallita'
+                sr.getErrors()[0].getMessage().contains('Non è possibile creare il record parere / comitato'),
+                sr.getErrors()[0].getMessage()
             );
-            enableBypass(operazione);
-
-            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-            Test.startTest();
-            insert parere;
-            Test.stopTest();
-            System.assertNotEquals(null, parere.Id);
         }
     }
 
     @IsTest
-    static void test_beforeUpdate_okWhenOperazioneInDelibera() {
+    static void test_beforeUpdate_denyWhenChiusaPersa() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
+            alignOperazioneExportFinancing(operazione);
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
             insert parere;
 
+            setFaseFinale(operazione, FASE_CHIUSA_PERSA);
             String fieldToTouch = findUpdateableCustomField();
-            if (fieldToTouch == null) {
-                Test.startTest();
-                update new Parere_Rischi_Export__c(Id = parere.Id);
-                Test.stopTest();
-                return;
-            }
+            System.assertNotEquals(null, fieldToTouch);
 
             Parere_Rischi_Export__c toUpdate = new Parere_Rischi_Export__c(Id = parere.Id);
             touchCustomField(toUpdate, fieldToTouch);
 
             Test.startTest();
-            update toUpdate;
+            Database.SaveResult sr = Database.update(toUpdate, false);
             Test.stopTest();
 
-            System.assertEquals(1, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id = :parere.Id]);
+            System.assertEquals(false, sr.isSuccess(), 'Update deve fallire su Chiusa Persa');
+            System.assert(
+                sr.getErrors()[0].getMessage().contains('Non è possibile modificare il record parere / comitato'),
+                sr.getErrors()[0].getMessage()
+            );
         }
     }
 
     @IsTest
-    static void test_beforeDelete_okWhenOperazioneInDelibera() {
+    static void test_beforeDelete_denyWhenChiusaPersa() {
         User u = getAdminUser();
         System.runAs(u) {
             Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
+            alignOperazioneExportFinancing(operazione);
             Parere_Rischi_Export__c parere = buildParere(operazione.Id);
             insert parere;
+            setFaseFinale(operazione, FASE_CHIUSA_PERSA);
 
+            Test.startTest();
+            Database.DeleteResult sr = Database.delete(parere, false);
+            Test.stopTest();
+
+            System.assertEquals(false, sr.isSuccess(), 'Delete deve fallire su Chiusa Persa');
+            System.assert(
+                sr.getErrors()[0].getMessage().contains('Non è possibile eliminare il record parere / comitato'),
+                sr.getErrors()[0].getMessage()
+            );
+        }
+    }
+
+    @IsTest
+    static void test_beforeDelete_denyWhenErogata() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            alignOperazioneExportFinancing(operazione);
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+            insert parere;
+            setFaseFinale(operazione, FASE_EROGATA);
+
+            Test.startTest();
+            Database.DeleteResult sr = Database.delete(parere, false);
+            Test.stopTest();
+
+            System.assertEquals(false, sr.isSuccess(), 'Delete deve fallire su Erogata');
+            System.assert(
+                sr.getErrors()[0].getMessage().contains('Non è possibile eliminare il record parere / comitato'),
+                sr.getErrors()[0].getMessage()
+            );
+        }
+    }
+
+    @IsTest
+    static void test_beforeUpdate_okWhenInDelibera() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            alignOperazioneExportFinancing(operazione);
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+            insert parere;
+            String fieldToTouch = findUpdateableCustomField();
+            if (fieldToTouch == null) {
+                return;
+            }
+            Parere_Rischi_Export__c toUpdate = new Parere_Rischi_Export__c(Id = parere.Id);
+            touchCustomField(toUpdate, fieldToTouch);
+            Test.startTest();
+            update toUpdate;
+            Test.stopTest();
+        }
+    }
+
+    @IsTest
+    static void test_beforeDelete_okWhenInDelibera() {
+        User u = getAdminUser();
+        System.runAs(u) {
+            Operazione_Export__c operazione = getOperazione();
+            alignOperazioneExportFinancing(operazione);
+            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
+            insert parere;
             Test.startTest();
             delete parere;
             Test.stopTest();
-
             System.assertEquals(0, [SELECT COUNT() FROM Parere_Rischi_Export__c WHERE Id = :parere.Id]);
-        }
-    }
-
-    @IsTest
-    static void test_handle_smoke() {
-        User u = getAdminUser();
-        System.runAs(u) {
-            Operazione_Export__c operazione = getOperazione();
-            MappedParereRt mapped = resolveMappedParereRt();
-            alignOperazioneRecordType(operazione, mapped);
-            Parere_Rischi_Export__c parere = buildParere(operazione.Id);
-            Test.startTest();
-            insert parere;
-            update new Parere_Rischi_Export__c(Id = parere.Id);
-            Test.stopTest();
-            System.assertNotEquals(null, parere.Id);
         }
     }
 }

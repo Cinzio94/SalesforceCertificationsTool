@@ -1,9 +1,7 @@
-// DEPLOY-MARKER: v9-20261217-portali-utili-operazione-export
+// DEPLOY-MARKER: v10-20261217-portali-utili-no-dmc-name
 /**
  * Test Exp_PortaliUtiliController — target >= 75%.
- * Base dati = Operazione_Export (pattern Export del repo).
- * Niente CDPImprese_TestDataFactory / CdpMltDataFactory.
- * Feature_Toggle Skip_Triggers per evitare flow notifiche Account.
+ * Base dati = Operazione_Export. Document_Manager_Config__c.Name non scrivibile.
  * Handler originale NON modificato — deploy SOLO questa test class.
  */
 @IsTest
@@ -295,7 +293,7 @@ private class Exp_PortaliUtiliController_Test {
         String productCode
     ) {
         Document_Manager_Config__c dmc = new Document_Manager_Config__c();
-        dmc.Name = 'PU-' + matrixCode;
+        // Name auto-number / non writeable
         dmc.DocumentDescription__c = display;
         dmc.DocumentDisplay__c = display;
         dmc.DocumentCode__c = 'crm.imp.doc.' + matrixCode;

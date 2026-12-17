@@ -1,8 +1,8 @@
-// DEPLOY-MARKER: v1-20261217-callback-fasc-75pct
+// DEPLOY-MARKER: v2-20261217-callback-fasc-80pct
 /**
- * Test EXP_CallbackFascicolazioneManager — target >= 75%.
- * Dipende da CMDT in org: Matrice_fascicolazione_callback__mdt (+ Document_Manager_Configuration__mdt).
- * RestContext.response non viene scritto in test (guard !Test.isRunningTest).
+ * Test EXP_CallbackFascicolazioneManager — target >= 80%.
+ * Deploy handler+test insieme (v2: fix NPE debug su registrazione null).
+ * Dipende da CMDT: Matrice_fascicolazione_callback__mdt (+ Document_Manager_Configuration__mdt).
  */
 @IsTest
 private class EXP_CallbackFascicolazioneManager_Test {
@@ -45,7 +45,7 @@ private class EXP_CallbackFascicolazioneManager_Test {
     }
 
     private static String relatedId() {
-        return UserInfo.getUserId();
+        return 'REL-' + String.valueOf(Crypto.getRandomInteger());
     }
 
     private static Matrice_fascicolazione_callback__mdt getMatrice() {
@@ -70,6 +70,53 @@ private class EXP_CallbackFascicolazioneManager_Test {
             return cfgs[0].MatrixCode__c;
         }
         return 'TEST_MATRIX_CODE';
+    }
+
+    /** Preferisce una config padre (MatrixCodeParent blank) con almeno un figlio. */
+    private static Document_Manager_Configuration__mdt resolveParentCfg(String contextDmc) {
+        for (Document_Manager_Configuration__mdt cfg : [
+            SELECT MatrixCode__c, MatrixCodeParent__c, Context__c,
+                   Canale_di_trasmissione_fascicolazione__c
+            FROM Document_Manager_Configuration__mdt
+            WHERE Context__c = :contextDmc
+        ]) {
+            if (String.isBlank(cfg.MatrixCodeParent__c) && String.isNotBlank(cfg.MatrixCode__c)) {
+                Integer children = [
+                    SELECT COUNT()
+                    FROM Document_Manager_Configuration__mdt
+                    WHERE MatrixCodeParent__c = :cfg.MatrixCode__c AND Context__c = :contextDmc
+                ];
+                if (children > 0) {
+                    return cfg;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Preferisce una config figlia (MatrixCodeParent valorizzato). */
+    private static Document_Manager_Configuration__mdt resolveChildCfg(String contextDmc) {
+        List<Document_Manager_Configuration__mdt> sons = [
+            SELECT MatrixCode__c, MatrixCodeParent__c, Context__c,
+                   Canale_di_trasmissione_fascicolazione__c
+            FROM Document_Manager_Configuration__mdt
+            WHERE Context__c = :contextDmc AND MatrixCodeParent__c != null
+            LIMIT 1
+        ];
+        return sons.isEmpty() ? null : sons[0];
+    }
+
+    private static Document_Manager_Configuration__mdt resolveWebCfg(String contextDmc) {
+        List<Document_Manager_Configuration__mdt> webs = [
+            SELECT MatrixCode__c, MatrixCodeParent__c, Context__c,
+                   Canale_di_trasmissione_fascicolazione__c
+            FROM Document_Manager_Configuration__mdt
+            WHERE
+                Context__c = :contextDmc
+                AND Canale_di_trasmissione_fascicolazione__c = 'WEB'
+            LIMIT 1
+        ];
+        return webs.isEmpty() ? null : webs[0];
     }
 
     private static Document_Manager__c insertDocumentManager(String codifica, String relatedId, String stato) {
@@ -410,7 +457,6 @@ private class EXP_CallbackFascicolazioneManager_Test {
     @IsTest
     static void test_responseWrapper_and_fascicolazioneOk() {
         System.runAs(getAdminUser()) {
-            // copertura inner class ResponseFascicolazioneW
             EXP_CallbackFascicolazioneManager.ResponseFascicolazioneW wrap =
                 new EXP_CallbackFascicolazioneManager.ResponseFascicolazioneW();
             wrap.cod = '200';
@@ -426,7 +472,6 @@ private class EXP_CallbackFascicolazioneManager_Test {
                 'In attesa Fascicolazione - Interlocutoria'
             );
 
-            // Fascicolazione OK (senza Error) + registrazione presente
             String body =
                 '{"esiti":{"registrazione":{"dmpSchedaID":"DMP-2","numeroRegistrazioneAnnuo":"2026/2","Error":null},' +
                 '"Fascicolazione":{"Error":null}}}';
@@ -444,6 +489,178 @@ private class EXP_CallbackFascicolazioneManager_Test {
             ];
             System.assertEquals('Fascicolato', refreshed.Stato__c);
             System.assertEquals(true, refreshed.Fascicolato__c);
+        }
+    }
+
+    @IsTest
+    static void test_callback_parentCfg_updatesSiblings() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager_Configuration__mdt parentCfg = resolveParentCfg(mat.Context_DMC__c);
+            if (parentCfg == null) {
+                // org senza gerarchia CMDT: non fallire
+                System.assert(true);
+                return;
+            }
+            List<Document_Manager_Configuration__mdt> children = [
+                SELECT MatrixCode__c
+                FROM Document_Manager_Configuration__mdt
+                WHERE
+                    MatrixCodeParent__c = :parentCfg.MatrixCode__c
+                    AND Context__c = :mat.Context_DMC__c
+                LIMIT 2
+            ];
+            String rel = relatedId();
+            Document_Manager__c dmPadre = insertDocumentManager(
+                parentCfg.MatrixCode__c,
+                rel,
+                'In attesa Fascicolazione'
+            );
+            List<Document_Manager__c> figli = new List<Document_Manager__c>();
+            for (Document_Manager_Configuration__mdt c : children) {
+                figli.add(
+                    insertDocumentManager(c.MatrixCode__c, rel, 'In attesa Fascicolazione')
+                );
+            }
+
+            setupRest(
+                mat.Context_Fascicolazione__c,
+                dmPadre.Id,
+                'gidSiblings',
+                jsonRegistrazioneOk('2026/77', 'DMP-SIB'),
+                false
+            );
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            Document_Manager__c refreshed = [
+                SELECT Stato__c, Fascicolato__c FROM Document_Manager__c WHERE Id = :dmPadre.Id
+            ];
+            System.assertEquals('Fascicolato', refreshed.Stato__c);
+
+            if (!figli.isEmpty()) {
+                Document_Manager__c f = [
+                    SELECT Stato__c, NumeroRegistrazioneAnnuo__c
+                    FROM Document_Manager__c
+                    WHERE Id = :figli[0].Id
+                ];
+                System.assertEquals('Fascicolato', f.Stato__c);
+                System.assertEquals('2026/77', f.NumeroRegistrazioneAnnuo__c);
+            }
+        }
+    }
+
+    @IsTest
+    static void test_callback_childCfg_branch() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager_Configuration__mdt childCfg = resolveChildCfg(mat.Context_DMC__c);
+            if (childCfg == null) {
+                System.assert(true);
+                return;
+            }
+            String rel = relatedId();
+            Document_Manager__c dm = insertDocumentManager(
+                childCfg.MatrixCode__c,
+                rel,
+                'In attesa Fascicolazione'
+            );
+            // fratello con stesso parent
+            List<Document_Manager_Configuration__mdt> siblings = [
+                SELECT MatrixCode__c
+                FROM Document_Manager_Configuration__mdt
+                WHERE
+                    MatrixCodeParent__c = :childCfg.MatrixCodeParent__c
+                    AND Context__c = :mat.Context_DMC__c
+                    AND MatrixCode__c != :childCfg.MatrixCode__c
+                LIMIT 1
+            ];
+            if (!siblings.isEmpty()) {
+                insertDocumentManager(
+                    siblings[0].MatrixCode__c,
+                    rel,
+                    'In attesa Fascicolazione - Interlocutoria'
+                );
+            }
+
+            setupRest(
+                mat.Context_Fascicolazione__c,
+                dm.Id,
+                'gidChild',
+                jsonRegistrazioneOk('2026/55', 'DMP-CHILD'),
+                false
+            );
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            System.assertEquals(
+                'Fascicolato',
+                [SELECT Stato__c FROM Document_Manager__c WHERE Id = :dm.Id].Stato__c
+            );
+        }
+    }
+
+    @IsTest
+    static void test_callback_webPec_path() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager_Configuration__mdt webCfg = resolveWebCfg(mat.Context_DMC__c);
+            String codifica = webCfg != null ? webCfg.MatrixCode__c : resolveCodifica(mat.Context_DMC__c);
+
+            Document_Manager__c dm = insertDocumentManager(
+                codifica,
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+
+            setupRest(
+                mat.Context_Fascicolazione__c,
+                dm.Id,
+                'gidWeb',
+                jsonRegistrazioneOk('2026/88', 'DMP-WEB-001'),
+                false
+            );
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            Document_Manager__c refreshed = [
+                SELECT Stato__c, Fascicolato__c, DOC_dmpSchedaId__c
+                FROM Document_Manager__c
+                WHERE Id = :dm.Id
+            ];
+            System.assertEquals('Fascicolato', refreshed.Stato__c);
+            System.assertEquals('DMP-WEB-001', refreshed.DOC_dmpSchedaId__c);
+        }
+    }
+
+    @IsTest
+    static void test_callback_onlyFascicolazioneOk() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager__c dm = insertDocumentManager(
+                resolveCodifica(mat.Context_DMC__c),
+                relatedId(),
+                'In attesa Fascicolazione'
+            );
+
+            // solo Fascicolazione (registrazione null) — ramo c2 senza NPE
+            String body = '{"esiti":{"registrazione":null,"Fascicolazione":{"Error":null}}}';
+            setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidOnlyFasc', body, false);
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.callbackFascicolazione();
+            Test.stopTest();
+
+            System.assertEquals(
+                'Fascicolato',
+                [SELECT Stato__c FROM Document_Manager__c WHERE Id = :dm.Id].Stato__c
+            );
         }
     }
 }

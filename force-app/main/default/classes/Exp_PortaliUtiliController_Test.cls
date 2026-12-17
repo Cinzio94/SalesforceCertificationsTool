@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v2-20261217-portali-utili-no-fake
+// DEPLOY-MARKER: v3-20261217-portali-utili-test-only
 /**
  * Test Exp_PortaliUtiliController — target >= 75%.
- * Solo path reali (niente fake coverage sulla classe).
+ * NON modifica l'handler originale: deploy SOLO questa test class.
  */
 @IsTest
 private class Exp_PortaliUtiliController_Test {

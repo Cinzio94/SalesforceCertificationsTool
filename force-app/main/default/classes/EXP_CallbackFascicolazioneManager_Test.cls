@@ -1,7 +1,7 @@
-// DEPLOY-MARKER: v3-20261217-callback-fasc-80pct
+// DEPLOY-MARKER: v4-20261217-callback-fasc-80pct
 /**
  * Test EXP_CallbackFascicolazioneManager — target >= 80%.
- * Deploy handler+test insieme (v3: response sempre scritta; Fascicolazione senza Error).
+ * Deploy handler+test insieme (v4: match context URI[5], Error solo se Message blank no).
  * Dipende da CMDT: Matrice_fascicolazione_callback__mdt (+ Document_Manager_Configuration__mdt).
  */
 @IsTest
@@ -649,8 +649,9 @@ private class EXP_CallbackFascicolazioneManager_Test {
                 'In attesa Fascicolazione'
             );
 
-            // Senza chiave Error: in Apex {"Error":null} può creare comunque Error != null
-            String body = '{"esiti":{"Fascicolazione":{}}}';
+            // Error:null non è errore (hasErrorMessage richiede Message valorizzato)
+            String body =
+                '{"esiti":{"registrazione":null,"Fascicolazione":{"Error":null}}}';
             setupRest(mat.Context_Fascicolazione__c, dm.Id, 'gidOnlyFasc', body, false);
 
             Test.startTest();
@@ -666,10 +667,10 @@ private class EXP_CallbackFascicolazioneManager_Test {
     }
 
     @IsTest
-    static void test_callback_uriTooShort_genericException() {
+    static void test_callback_uriTooShort_emptyFields() {
         System.runAs(getAdminUser()) {
             Matrice_fascicolazione_callback__mdt mat = getMatrice();
-            // Matrice match ma URI corto → ListException su [6]/[7] → catch generico + response body
+            // URI senza bk/gid → unexpected empty field (no ListException)
             RestRequest req = new RestRequest();
             RestResponse res = new RestResponse();
             req.requestURI = '/services/apexrest/export/fascicolazioni/' + mat.Context_Fascicolazione__c;
@@ -683,8 +684,7 @@ private class EXP_CallbackFascicolazioneManager_Test {
             Test.stopTest();
 
             System.assertNotEquals(null, RestContext.response.responseBody);
-            String body = RestContext.response.responseBody.toString();
-            System.assert(body.contains('400') || body.contains('EXCEPTION'));
+            System.assert(RestContext.response.responseBody.toString().contains('unexpected empty field'));
         }
     }
 
@@ -696,7 +696,10 @@ private class EXP_CallbackFascicolazioneManager_Test {
             EXP_CallbackFascicolazioneManager.callbackFascicolazione();
             Test.stopTest();
             System.assertNotEquals(null, RestContext.response.responseBody);
-            System.assert(RestContext.response.responseBody.toString().contains('404'));
+            System.assert(
+                RestContext.response.responseBody.toString().contains('404'),
+                RestContext.response.responseBody.toString()
+            );
         }
     }
 
@@ -710,6 +713,125 @@ private class EXP_CallbackFascicolazioneManager_Test {
             Test.stopTest();
             System.assertNotEquals(null, RestContext.response.responseBody);
             System.assert(RestContext.response.responseBody.toString().contains('PING'));
+        }
+    }
+
+    @IsTest
+    static void test_applyEsiti_direct_branches() {
+        System.runAs(getAdminUser()) {
+            Document_Manager__c dm = new Document_Manager__c(
+                Nome_Documento__c = 'X',
+                Stato__c = 'In attesa Fascicolazione',
+                Fascicolato__c = false
+            );
+
+            DocumentResponse okReg = (DocumentResponse) JSON.deserialize(
+                jsonRegistrazioneOk('2026/1', 'DMP1'),
+                DocumentResponse.class
+            );
+            EXP_CallbackFascicolazioneManager.applyEsitiToDocument(dm, okReg);
+            System.assertEquals('Fascicolato', dm.Stato__c);
+            System.assertEquals(true, dm.Fascicolato__c);
+
+            DocumentResponse errReg = (DocumentResponse) JSON.deserialize(
+                jsonRegistrazioneError('boom'),
+                DocumentResponse.class
+            );
+            EXP_CallbackFascicolazioneManager.applyEsitiToDocument(dm, errReg);
+            System.assertEquals('Errore Fascicolazione', dm.Stato__c);
+
+            DocumentResponse errFasc = (DocumentResponse) JSON.deserialize(
+                jsonFascicolazioneError('boomF'),
+                DocumentResponse.class
+            );
+            EXP_CallbackFascicolazioneManager.applyEsitiToDocument(dm, errFasc);
+            System.assertEquals('Errore Fascicolazione', dm.Stato__c);
+
+            DocumentResponse emptyEsiti = (DocumentResponse) JSON.deserialize(
+                jsonEsitiVuoti(),
+                DocumentResponse.class
+            );
+            EXP_CallbackFascicolazioneManager.applyEsitiToDocument(dm, emptyEsiti);
+            System.assert(
+                dm.Causale_Errore__c != null && dm.Causale_Errore__c.contains('Nessun esito')
+            );
+
+            DocumentResponse fascOk = (DocumentResponse) JSON.deserialize(
+                '{"esiti":{"Fascicolazione":{"Error":null}}}',
+                DocumentResponse.class
+            );
+            EXP_CallbackFascicolazioneManager.applyEsitiToDocument(dm, fascOk);
+            System.assertEquals('Fascicolato', dm.Stato__c);
+
+            System.assertEquals(false, EXP_CallbackFascicolazioneManager.hasErrorMessage(null));
+            System.assertEquals(
+                false,
+                EXP_CallbackFascicolazioneManager.hasErrorMessage(
+                    JSON.deserializeUntyped('{}')
+                )
+            );
+
+            String causale = EXP_CallbackFascicolazioneManager.resolveCausaleFromEsiti(errReg);
+            System.assert(causale != null);
+
+            EXP_CallbackFascicolazioneManager.ResponseFascicolazioneW wrap =
+                new EXP_CallbackFascicolazioneManager.ResponseFascicolazioneW();
+            wrap.cod = '200';
+            RestContext.response = new RestResponse();
+            EXP_CallbackFascicolazioneManager.writeResponse(wrap);
+            System.assertNotEquals(null, RestContext.response.responseBody);
+        }
+    }
+
+    @IsTest
+    static void test_propagate_direct() {
+        System.runAs(getAdminUser()) {
+            Matrice_fascicolazione_callback__mdt mat = getMatrice();
+            Document_Manager_Configuration__mdt parentCfg = resolveParentCfg(mat.Context_DMC__c);
+            if (parentCfg == null) {
+                System.assert(true);
+                return;
+            }
+            String rel = relatedId();
+            Document_Manager__c dmPadre = insertDocumentManager(
+                parentCfg.MatrixCode__c,
+                rel,
+                'Fascicolato'
+            );
+            dmPadre.NumeroRegistrazioneAnnuo__c = '2026/PROP';
+            update dmPadre;
+
+            List<Document_Manager_Configuration__mdt> children = [
+                SELECT MatrixCode__c
+                FROM Document_Manager_Configuration__mdt
+                WHERE
+                    MatrixCodeParent__c = :parentCfg.MatrixCode__c
+                    AND Context__c = :mat.Context_DMC__c
+                LIMIT 1
+            ];
+            if (children.isEmpty()) {
+                System.assert(true);
+                return;
+            }
+            Document_Manager__c figlio = insertDocumentManager(
+                children[0].MatrixCode__c,
+                rel,
+                'In attesa Fascicolazione'
+            );
+
+            Test.startTest();
+            EXP_CallbackFascicolazioneManager.propagateFascicolazioneToRelated(
+                dmPadre,
+                dmPadre,
+                parentCfg.MatrixCode__c,
+                mat.Context_DMC__c
+            );
+            Test.stopTest();
+
+            System.assertEquals(
+                'Fascicolato',
+                [SELECT Stato__c FROM Document_Manager__c WHERE Id = :figlio.Id].Stato__c
+            );
         }
     }
 }
